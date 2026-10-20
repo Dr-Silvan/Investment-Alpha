@@ -439,6 +439,42 @@ class DatabaseTests(unittest.TestCase):
                     httpd.server_close()
                     thread.join(timeout=3)
 
+    def test_four_decimal_prices_are_preserved(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "test.db"
+            with patch.object(server, "DB_PATH", db_path), patch.object(server, "DATA", Path(tmp)):
+                server.init_db()
+                httpd = server.ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+                thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+                thread.start()
+                base = f"http://127.0.0.1:{httpd.server_port}"
+                def request(path, method, payload):
+                    req = urllib.request.Request(
+                        base + path, method=method, data=json.dumps(payload).encode(),
+                        headers={"Content-Type": "application/json"},
+                    )
+                    with urllib.request.urlopen(req, timeout=5) as response:
+                        return json.load(response)
+                try:
+                    trade = request("/api/trades", "POST", {
+                        "ticker": "FOUR", "entry": 1.2345, "stop": 1.1111, "target": 1.5678,
+                        "riskPct": 1, "accountValue": 50_000,
+                    })
+                    self.assertEqual(trade["entry"], 1.2345)
+                    self.assertEqual(trade["stop"], 1.1111)
+                    self.assertEqual(trade["target"], 1.5678)
+                    day_trade = request("/api/day-trades", "POST", {
+                        "ticker": "MICRO", "tradeDate": "2026-10-20",
+                        "entryPrice": 0.1234, "entryQuantity": 10,
+                        "exitPrice": 0.2345, "exitQuantity": 10, "fees": 0,
+                    })
+                    self.assertEqual(day_trade["entry_price"], 0.1234)
+                    self.assertEqual(day_trade["exit_price"], 0.2345)
+                finally:
+                    httpd.shutdown()
+                    httpd.server_close()
+                    thread.join(timeout=3)
+
     def test_cashflows_recalculate_equity_timeline(self):
         with tempfile.TemporaryDirectory() as tmp:
             db_path = Path(tmp) / "test.db"
