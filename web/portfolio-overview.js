@@ -14,7 +14,7 @@ export function install(ctx){
         const result=await api('/api/portfolio-relative-performance');
         const p=result.portfolio;
         output.className='';
-        output.innerHTML=`<div class="grid kpis">${metric('전체 자산',p.returnPct,`$${money(p.startValue)} → $${money(p.endValue)} · 최신 ${p.endDate}`)}${result.benchmarks.map(row=>row.error?`<div class="card kpi"><div class="kpi-label">${row.ticker}</div><div class="kpi-value">조회 실패</div><div class="kpi-foot">시장 데이터를 확인하세요</div></div>`:metric(row.ticker,row.returnPct,`${row.startDate} → ${row.lastDate} · 전체 자산 대비 ${signed(p.returnPct-row.returnPct)}%p`)).join('')}</div><p class="sub" style="margin-top:12px">프로그램 시작일 ${result.requestedStartDate} · 전체 자산 수익률은 입출금을 제외하고 활성 포지션을 최신 확정 종가로 평가합니다.${result.requestedStartDate!==p.startDate?` 자산 원장이 늦게 시작되어 ${p.startDate}부터 계산했습니다.`:''}${p.errors?.length?` 가격 조회 실패: ${p.errors.map(x=>x.ticker).join(', ')}`:''}</p>`;
+        output.innerHTML=`<div class="grid kpis">${metric('전체 자산',p.returnPct,`주식 투자 순수익 ${signedMoney(p.netProfit,money)} · 최신 ${p.endDate}`)}${result.benchmarks.map(row=>row.error?`<div class="card kpi"><div class="kpi-label">${row.ticker}</div><div class="kpi-value">조회 실패</div><div class="kpi-foot">시장 데이터를 확인하세요</div></div>`:metric(row.ticker,row.returnPct,`${row.startDate} → ${row.lastDate} · 해당 기간 수익률 · ${relativeToPortfolio(p.returnPct,row.returnPct)}`)).join('')}</div><p class="sub" style="margin-top:12px">프로그램 시작일 ${result.requestedStartDate} · 전체 자산 수익률은 입출금을 제외하고 활성 포지션을 최신 확정 종가로 평가합니다.${result.requestedStartDate!==p.startDate?` 자산 원장이 늦게 시작되어 ${p.startDate}부터 계산했습니다.`:''}${p.errors?.length?` 가격 조회 실패: ${p.errors.map(x=>x.ticker).join(', ')}`:''}</p>`;
       }catch(error){output.innerHTML=`<strong>전체 수익률을 계산할 수 없습니다.</strong>${error.message}`}
     };
     $('#overallRefresh').onclick=render;render();
@@ -22,4 +22,6 @@ export function install(ctx){
 }
 
 const signed=value=>`${value>=0?'+':''}${Number(value).toFixed(2)}`;
+const signedMoney=(value,money)=>`${value>=0?'+':'-'}$${money(Math.abs(value))}`;
+const relativeToPortfolio=(portfolioReturn,benchmarkReturn)=>{const gap=Number(benchmarkReturn)-Number(portfolioReturn);return `내 수익률 대비 ${Math.abs(gap).toFixed(2)}%p ${gap>=0?'높음':'낮음'}`};
 const metric=(label,value,foot)=>`<div class="card kpi"><div class="kpi-label">${label}</div><div class="kpi-value ${value>=0?'positive':'negative'}">${signed(value)}%</div><div class="kpi-foot">${foot}</div></div>`;

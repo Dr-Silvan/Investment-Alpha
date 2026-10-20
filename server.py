@@ -547,9 +547,11 @@ def online_portfolio_return(db: sqlite3.Connection, start_date: str) -> dict | N
             market_pnl += (float(quote_row["lastPrice"]) - float(quote_row["startPrice"])) * float(row["quantity"])
             latest_dates.append(quote_row["lastDate"])
     realized = db.execute("SELECT COALESCE(SUM(amount),0) AS pnl FROM realized_events WHERE recorded_at>=?", (effective_start,)).fetchone()["pnl"]
-    end_value = start_value + market_pnl + float(realized)
+    net_profit = market_pnl + float(realized)
+    end_value = start_value + net_profit
     return {"startDate": effective_start, "endDate": max(latest_dates) if latest_dates else effective_start,
             "startValue": round(start_value, 2), "endValue": round(end_value, 2),
+            "netProfit": round(net_profit, 2),
             "returnPct": round((end_value / start_value - 1) * 100, 2), "errors": errors}
 
 

@@ -174,12 +174,15 @@ class DatabaseTests(unittest.TestCase):
                 with server.connect() as db:
                     db.execute("INSERT INTO account_snapshots(value,note,recorded_at) VALUES(?,?,?)", (10_000, "initial", "2026-08-26"))
                     db.execute("INSERT INTO positions(ticker,average_price,quantity,current_price,opened_at,created_at) VALUES(?,?,?,?,?,?)", ("APH", 100, 10, 100, "2026-08-26", server.now_iso()))
+                    db.execute("INSERT INTO cashflows(flow_type,amount,note,recorded_at,created_at) VALUES(?,?,?,?,?)", ("deposit", 5_000, "excluded deposit", "2026-08-27", server.now_iso()))
+                    db.execute("INSERT INTO realized_events(source_kind,source_id,amount,note,recorded_at) VALUES(?,?,?,?,?)", ("trade", 1, 50, "realized profit", "2026-08-27"))
                 quote = {"ticker": "APH", "startPrice": 100, "lastPrice": 110, "startDate": "2026-08-26", "lastDate": "2026-08-27", "returnPct": 10, "source": "test"}
                 with server.connect() as db, patch.object(server, "market_return", return_value=quote):
                     result = server.online_portfolio_return(db, "2026-08-26")
                 self.assertEqual(result["endDate"], "2026-08-27")
-                self.assertEqual(result["endValue"], 10_100)
-                self.assertEqual(result["returnPct"], 1.0)
+                self.assertEqual(result["netProfit"], 150)
+                self.assertEqual(result["endValue"], 10_150)
+                self.assertEqual(result["returnPct"], 1.5)
 
     def test_sector_etf_uses_its_representative_leader(self):
         result = server.sector_leader_for("XLU")
