@@ -63,3 +63,17 @@ def load_credentials(path: Path) -> dict[str, str] | None:
 
 def delete_credentials(path: Path) -> None:
     path.unlink(missing_ok=True)
+
+# macOS host explicitly selects Keychain; no plaintext fallback or iCloud keys.
+def mac_save(path,api_key,api_secret):
+    from keyring.backends.macOS import Keyring
+    Keyring().set_password('local.PulseDesk.Alpaca','market-data',json.dumps({'apiKey':api_key,'apiSecret':api_secret}))
+
+def mac_load(path):
+    from keyring.backends.macOS import Keyring
+    value=Keyring().get_password('local.PulseDesk.Alpaca','market-data')
+    return json.loads(value) if value else None
+
+def mac_delete(path):
+    from keyring.backends.macOS import Keyring
+    Keyring().delete_password('local.PulseDesk.Alpaca','market-data')

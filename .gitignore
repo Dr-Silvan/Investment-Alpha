@@ -6,3 +6,6 @@ dist/
 release/
 *.spec
 assets/*-icon-source.png
+
+.venv/
+.DS_Store

@@ -97,6 +97,7 @@ class DatabaseTests(unittest.TestCase):
         self.assertEqual(quote["asOf"], "2026-08-31")
         self.assertEqual(quote["price"], 158.02)
 
+    @unittest.skipUnless(sys.platform == "win32", "Windows DPAPI-only contract; macOS uses Keychain")
     def test_market_provider_credentials_are_dpapi_encrypted(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "provider.bin"

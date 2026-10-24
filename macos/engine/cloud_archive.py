@@ -1,0 +1,59 @@
+"""Immutable iCloud snapshots; never put an active SQLite WAL in a sync folder."""
+from pathlib import Path
+from contextlib import closing
+from datetime import datetime,timezone
+import hashlib,json,sqlite3,uuid,os
+
+CLOUD=Path.home()/'Library/Mobile Documents/com~apple~CloudDocs/주식 관측소/기록 보관'
+
+def archive(db_path,name,cloud=CLOUD):
+    db_path=Path(db_path);folder=Path(cloud)/name
+    if not db_path.exists():return {'status':'empty'}
+    # Missing iCloud root must be explicit; don't silently create a fake cloud.
+    if cloud==CLOUD and not CLOUD.parents[1].is_dir():raise RuntimeError('iCloud Drive를 사용할 수 없습니다.')
+    folder.mkdir(parents=True,exist_ok=True)
+    local=db_path.parent/('.archive-'+uuid.uuid4().hex+'.sqlite3')
+    try:
+        with closing(sqlite3.connect(db_path.as_uri()+'?mode=ro',uri=True)) as source,closing(sqlite3.connect(local)) as dest:
+            source.backup(dest)
+            if dest.execute('PRAGMA integrity_check').fetchone()[0]!='ok':raise ValueError('기록 무결성 오류')
+        data=local.read_bytes();sha=hashlib.sha256(data).hexdigest()
+        # Content-addressed, immutable; concurrent devices never overwrite one another.
+        target=folder/(sha+'.sqlite3')
+        if not target.exists():
+            temp=folder/('.'+uuid.uuid4().hex+'.tmp');temp.write_bytes(data);os.chmod(temp,0o600);temp.replace(target)
+        manifest=folder/(sha+'.json')
+        if not manifest.exists():
+            temp=folder/('.'+uuid.uuid4().hex+'.tmp')
+            temp.write_text(json.dumps({'sha256':sha,'created_at':datetime.now(timezone.utc).isoformat(),'database':target.name},ensure_ascii=False));temp.replace(manifest)
+        return {'status':'saved','path':str(folder),'sha256':sha,'message':'iCloud 폴더 저장 완료 · 서버 동기화는 macOS가 처리'}
+    finally:local.unlink(missing_ok=True)
+
+def restore_if_missing(db_path,name,cloud=CLOUD):
+    db_path=Path(db_path)
+    if db_path.exists():return False
+    candidates=[]
+    for p in (Path(cloud)/name).glob('*.json'):
+        try:
+            m=json.loads(p.read_text());sha=m['sha256']
+            if len(sha)!=64 or any(c not in '0123456789abcdef' for c in sha):continue
+            candidates.append((m['created_at'],p.parent/(sha+'.sqlite3'),sha))
+        except (OSError,ValueError,KeyError):continue
+    if not candidates:return False
+    _,source,sha=max(candidates)
+    data=source.read_bytes()
+    if hashlib.sha256(data).hexdigest()!=sha:raise ValueError('iCloud 저장본 검증 실패')
+    db_path.parent.mkdir(parents=True,exist_ok=True);temp=db_path.with_suffix('.restore.tmp');temp.write_bytes(data)
+    try:
+        with closing(sqlite3.connect(temp)) as db:
+            if db.execute('PRAGMA integrity_check').fetchone()[0]!='ok':raise ValueError('복구 검증 실패')
+        temp.replace(db_path)
+    finally:temp.unlink(missing_ok=True)
+    return True
+
+def archive_observatory(root):
+    root=Path(root)
+    results={}
+    for rel,name in [('data/notifications/delivery.sqlite3','관측 기록'),('data/supplemental/evidence.sqlite3','보조 분석')]:
+        results[name]=archive(root/rel,name)
+    return results

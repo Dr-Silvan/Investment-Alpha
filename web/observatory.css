@@ -1,0 +1,35 @@
+/* The Observatory ledger: paper, ink, oxblood, aged brass. */
+:root,body.day-mode{--bg:#e8dcbc;--panel:#f4ecd8;--panel2:#ded2b6;--line:#c5b991;--muted:#666651;--text:#292f25;--accent:#365d44;--accent2:#274833;--red:#874c40;--amber:#805e1b;--sans:-apple-system,BlinkMacSystemFont,'Apple SD Gothic Neo',sans-serif;--mono:'SFMono-Regular',Menlo,monospace;color-scheme:light}
+body,body.day-mode{background:radial-gradient(ellipse at 35% 15%,#fff7e1aa,transparent 60%),#e8dcbc;color:var(--text)}
+.sidebar,body.day-mode .sidebar{background:linear-gradient(100deg,#283429,#364034);color:#e8dcbc;border-right:5px solid #806f4b}
+.brand strong{font:22px Georgia,serif;letter-spacing:3px;color:#e8dcbc}.brand span,.sidebar-foot span,.sidebar-foot strong{color:#c9bd9f}.brand-mark{background:#e8dcbc;color:#365d44;border-radius:50%;border:double 4px #806f4b}
+.nav-item,.day-mode .nav-item{color:#d3c8ab;border-radius:2px}.nav-item:hover{background:#ffffff12;color:#fff6dc}.nav-item.active,.day-mode .nav-item.active{background:#e8dcbc;color:#292f25;box-shadow:2px 3px 7px #0003}.nav-item.active span{color:#365d44}
+.card,.day-mode .card,.journal-item,.hero,.result-row{background:linear-gradient(125deg,#f4ecd8,#e8dcbc)!important;color:#292f25;border-color:#c5b991!important;border-radius:3px;box-shadow:1px 3px 8px #483b2e15}.hero h2,.section-title,.topbar h1{font-family:Georgia,'AppleMyungjo',serif}.topbar{height:94px;border-color:#c5b991}.content{padding:24px 30px 48px}.kpi-value{font-size:23px}.card h2{font-family:Georgia,serif;font-size:16px}
+input,select,textarea,.day-mode input,.day-mode select,.day-mode textarea{background:#fff8e8!important;color:#292f25!important;border-color:#baad88!important;border-radius:3px}
+.btn,.day-mode .btn{background:#365d44;color:#fff5db;border-radius:3px}.btn:hover{background:#456d50}.btn.secondary,.btn.ghost,.quick button,.avatar,.top-icon{background:#dacfad!important;color:#292f25!important;border-color:#b6a87e!important}.badge{background:#dacfad;color:#606553}.badge.green{background:#365d4415;color:#365d44}.empty{border-color:#baad88}.bar{background:#c5b991}.positive{color:#365d44!important}.negative{color:#874c40!important}.validation{color:#365d44;background:#365d440c}.toast{background:#365d44;color:#fff5db}.status-pill{color:#666651}.sync-dot{background:#d9bd73;box-shadow:0 0 8px #d9bd7355}
+#cloud-note{padding:10px 30px;border-bottom:1px solid #c5b991;font-size:11px;color:#666651;background:#eee3c6}
+body.day-mode .mode-switch, .mode-switch{background:#dacfad;border-color:#b6a87e}.modal,.modal-card,.dialog,.modal-content{background:#f4ecd8!important;color:#292f25!important;border-color:#b6a87e!important}
+
+/* Explicit paired foreground/background colors for controls inherited from the dark theme. */
+.evidence-chip span{background:#f4ecd8;color:#292f25;border-color:#8d805f}
+.evidence-chip:hover span{background:#e3d5b2;color:#292f25}
+.evidence-chip input:checked+span{background:#365d44;color:#fff5db;border-color:#365d44;font-weight:700}
+.evidence-chip input:focus-visible+span{outline:2px solid #805e1b;outline-offset:3px}
+.mode-switch button{color:#514d3e}
+.mode-switch button.active,body.day-mode .mode-switch button.active{background:#365d44;color:#fff5db}
+body.day-mode .mode-switch button.active{background:#783e35}
+.day-hero{background:linear-gradient(120deg,#392b29,#51382f);border-color:#80624e}
+.day-hero h2{color:#fff5db}.day-hero p{color:#e4d4b5}.day-hero span{color:#f2c994}
+.resources a{background:#e3d5b2;color:#292f25;border-color:#a99a73}
+.resources a:hover{background:#d4c39d;color:#20261d}
+.confluence-summary,.chart-wrap,.reason-details,.provider-choice,.guide-grid article,.guide-list article{background:#f4ecd8;color:#292f25;border-color:#b6a87e}
+.provider-choice.selected{background:#e1e8d6;color:#292f25;border-color:#365d44}
+.guide-book{background:#365d44;color:#fff5db}.guide-list code{color:#365d44}
+.chart-grid{stroke:#c5b991}.journal-item time{color:#666651}
+.macro-indicators article{background:#f4ecd8;border-color:#b6a87e}
+.macro-indicators article>div>span,.macro-indicators .macro-value strong{color:#292f25}
+.macro-indicators article>div>small,.day-tick{color:#666651}
+.trend-up{color:#365d44}.trend-down{color:#874c40}
+.info-button{background:#dacfad;color:#292f25;border-color:#8d805f}
+.risk-event,.risk-event.lane-1{background:#f4ecd8;border-color:#b6a87e}
+.risk-event strong{color:#292f25}.risk-event small{color:#666651}
