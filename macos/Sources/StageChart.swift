@@ -15,7 +15,8 @@ struct StageBand:Decodable {
     var isPoint:Bool {high-low<1e-9}
 }
 struct StageChart:Decodable {let levels:[StageLevel];let zone:StageZone?;let bands:[StageBand]?;let scenario:StageScenario?;let entry_mark:StageEntryMark?;let avwap:[StageAVWAPLine]?}
-/// Swing · Dynamic AVWAP: curves anchored at the latest swing low (support) and swing high (resistance).
+/// Swing · Dynamic AVWAP: one line made of regimes, each starting at its anchor pivot
+/// (support = anchored at a swing low, red; resistance = at a swing high, green).
 struct StageAVWAPPoint:Decodable {let date:String;let value:Double}
 struct StageAVWAPLine:Decodable {let kind:String;let anchor:String;let price:Double;let label:String?;let points:[StageAVWAPPoint]}
 /// Holding episodes: where the (virtual) buy happened; the chart marks it and tracks the price from there.
@@ -54,6 +55,11 @@ struct StageChartView:View {
         if let b=chart?.bands,!b.isEmpty {return b}
         if let z=chart?.zone {return [StageBand(low:z.low,high:z.high,kind:"support",families:[],members:[])]}
         return []
+    }
+    func bandText(_ b:StageBand)->String {
+        let range:String=b.isPoint ? money(b.low):money(b.low)+"–"+money(b.high)
+        let count:String=b.families.isEmpty ? "":" · 근거 \(b.families.count)"
+        return b.title+" "+range+count
     }
     func visible(_ b:StageBand)->Bool {b.kind=="support" ? showSupport:showResistance}
     var range:(Double,Double)? {
@@ -120,8 +126,23 @@ struct StageChartView:View {
         Canvas(rendersAsynchronously:true) {ctx,size in
             guard points.count>1,let (lo,hi)=range else {return}
             // Left gutter for the price axis; right side keeps room for the tags so they never cover the price.
-            let hasTags = !avwapLines.isEmpty || !(chart?.levels ?? []).isEmpty
-            let left:CGFloat=54,right=size.width-12,split=size.width*(scenario != nil ? 0.62:hasTags ? 0.78:0.94)
+            // Every label lives in the right-hand column; the price area stops before the widest one,
+            // so no label box ever covers the chart.
+            let shownBands=bands.filter{visible($0) && $0.high>=lo && $0.low<=hi}
+            var labels:[String]=[]
+            for b in shownBands {labels.append(bandText(b))}
+            for l in chart?.levels ?? [] {labels.append(l.label+" "+money(l.price))}
+            if let l=avwapLines.last?.points.last?.1 {labels.append("AVWAP "+money(l.value))}
+            if let s=scenario {labels.append("↗ "+s.success);labels.append("↘ "+s.failure)}
+            var widest:CGFloat=0
+            for t in labels {
+                let r:GraphicsContext.ResolvedText=ctx.resolve(Text(t).font(.system(size:13,weight:.bold)))
+                widest=max(widest,r.measure(in:CGSize(width:500,height:40)).width+12)
+            }
+            let left:CGFloat=54,right=size.width-12
+            let share:CGFloat=scenario != nil ? 0.62:0.94
+            let gutter:CGFloat=scenario != nil ? 90:16
+            let split:CGFloat=min(size.width*share,right-widest-gutter)
             func y(_ p:Double)->CGFloat {30+(hi-p)/(hi-lo)*(size.height-60)}
             func x(_ i:Int)->CGFloat {left+CGFloat(i)/CGFloat(points.count-1)*(split-left)}
             // Grid: price steps of 1·2·2.5·5×10^k chosen for about five lines, months on the time axis.
@@ -138,10 +159,11 @@ struct StageChartView:View {
                 var line=Path();line.move(to:CGPoint(x:x(i),y:24));line.addLine(to:CGPoint(x:x(i),y:size.height-24))
                 ctx.stroke(line,with:.color(Desk.line.opacity(0.55)),lineWidth:0.8)
                 let m=Int(points[i].date.dropFirst(5).prefix(2)) ?? 0
+                if x(i)>split-70 {continue}  // leave room for the last session's date
                 ctx.draw(Text("\(m)월").font(.system(size:11,weight:.medium)).foregroundColor(Desk.ink.opacity(0.75)),at:CGPoint(x:x(i),y:size.height-4),anchor:.bottom)
             }
             // Clusters: one shaded band each, one label each (no per-level lines).
-            let shown=bands.filter{visible($0) && $0.high>=lo && $0.low<=hi}
+            let shown=shownBands
             for b in shown {
                 let c=Self.bandColor(b.kind)
                 let top=y(min(hi,b.high)),bottom=y(max(lo,b.low))
@@ -151,23 +173,22 @@ struct StageChartView:View {
                 edge.move(to:CGPoint(x:left,y:rect.maxY));edge.addLine(to:CGPoint(x:right,y:rect.maxY))
                 ctx.stroke(edge,with:.color(c.opacity(0.45)),lineWidth:1)
             }
-            let bandY=Self.spread(shown.map{y((min(hi,$0.high)+max(lo,$0.low))/2)},gap:26,top:16,bottom:size.height-30)
             // Price.
             var path=Path()
             for (i,p) in points.enumerated() {let pt=CGPoint(x:x(i),y:y(p.close));if i==0 {path.move(to:pt)} else {path.addLine(to:pt)}}
             ctx.stroke(path,with:.color(Desk.ink),lineWidth:2.6)
-            // Anchored VWAP curves (Swing strategy), each from its anchor pivot; the support
-            // anchor's low is carried right as a thin dashed level.
-            for (l,pts) in avwapLines {
+            // Dynamic AVWAP (Swing strategy): each regime from its anchor pivot; the current
+            // anchor's price is carried right as a thin dashed level.
+            for (k,(l,pts)) in avwapLines.enumerated() {
                 let c=Self.avwapColor(l.kind)
-                if l.kind=="support",let a=pts.first,l.price>=lo,l.price<=hi {
+                if k==avwapLines.count-1,let a=pts.first,l.price>=lo,l.price<=hi {
                     var level=Path();level.move(to:CGPoint(x:x(a.0),y:y(l.price)));level.addLine(to:CGPoint(x:split,y:y(l.price)))
                     ctx.stroke(level,with:.color(Desk.ink.opacity(0.7)),style:StrokeStyle(lineWidth:1.2,dash:[6,5]))
                 }
                 var line=Path()
-                for (k,(i,p)) in pts.enumerated() {
+                for (n,(i,p)) in pts.enumerated() {
                     let pt=CGPoint(x:x(i),y:y(p.value))
-                    if k==0 {line.move(to:pt)} else {line.addLine(to:pt)}
+                    if n==0 {line.move(to:pt)} else {line.addLine(to:pt)}
                 }
                 ctx.stroke(line,with:.color(c),style:StrokeStyle(lineWidth:3,lineCap:.round,lineJoin:.round))
             }
@@ -196,10 +217,9 @@ struct StageChartView:View {
             let now=CGPoint(x:split,y:y(current))
             // Right-hand tags: key prices and scenario outcomes, laid out together so they never overlap.
             var tags:[(Text,CGFloat,Color)]=[]
-            for (l,pts) in avwapLines {
-                guard let last=pts.last?.1,last.value>=lo,last.value<=hi else {continue}
+            if let (l,pts)=avwapLines.last,let last=pts.last?.1,last.value>=lo,last.value<=hi {
                 let c=Self.avwapColor(l.kind)
-                tags.append((Text((l.kind=="support" ? "AVWAP 지지 ":"AVWAP 저항 ")+money(last.value)).font(.system(size:12,weight:.bold)).foregroundColor(c),y(last.value),c))
+                tags.append((Text("AVWAP "+money(last.value)).font(.system(size:12,weight:.bold)).foregroundColor(c),y(last.value),c))
             }
             for l in (chart?.levels ?? []).filter({$0.price>=lo && $0.price<=hi}) {
                 // The entry level starts at the buy itself, so the dot sits on its own line.
@@ -236,18 +256,18 @@ struct StageChartView:View {
             } else {
                 ctx.fill(Path(ellipseIn:CGRect(x:now.x-7,y:now.y-7,width:14,height:14)),with:.color(Desk.yellow))
             }
-            // Band labels on the left, over the price history.
-            for (b,ly) in zip(shown,bandY) {
-                let range=b.isPoint ? money(b.low):money(b.low)+"–"+money(b.high)
-                let count=b.families.isEmpty ? "":" · 근거 \(b.families.count)개"
-                Self.tag(ctx,Text(b.title+" "+range+count).font(.system(size:12,weight:.semibold)).foregroundColor(Self.bandColor(b.kind)),
-                         CGPoint(x:left+6,y:ly),UnitPoint(x:0,y:0.5),Self.bandColor(b.kind))
+            // Band labels join the right-hand column at their band's middle.
+            for b in shown {
+                let c=Self.bandColor(b.kind)
+                tags.append((Text(bandText(b)).font(.system(size:12,weight:.semibold)).foregroundColor(c),y((min(hi,b.high)+max(lo,b.low))/2),c))
             }
             for (t,ty) in zip(tags,Self.spread(tags.map{$0.1},gap:24,top:16,bottom:size.height-30)) {
                 Self.tag(ctx,t.0,CGPoint(x:right,y:ty),UnitPoint(x:1,y:0.5),t.2)
             }
-            ctx.draw(Text(session).font(.caption).foregroundColor(Desk.muted),at:CGPoint(x:split,y:size.height-2),anchor:.bottomTrailing)
-        }.accessibilityLabel("색칠된 띠는 여러 근거가 겹친 지지·목표·저항 구간, 실선은 실제 종가, 빨간·초록 곡선은 스윙 저점·고점에서 시작한 AVWAP(Swing 전략), 점선은 다음 단계로 가는 경우와 실패하는 경우의 예시입니다. 예측이 아닙니다.")
+            let md=session.dropFirst(5).split(separator:"-").compactMap{Int($0)}
+            ctx.draw(Text(md.count==2 ? "\(md[0])/\(md[1])":session).font(.system(size:11,weight:.semibold)).foregroundColor(Desk.ink.opacity(0.75)),
+                     at:CGPoint(x:split,y:size.height-4),anchor:.bottom)
+        }.accessibilityLabel("색칠된 띠는 여러 근거가 겹친 지지·목표·저항 구간, 실선은 실제 종가, 빨강·초록 선은 스윙 저점·고점에서 다시 시작하는 Dynamic AVWAP(Swing 전략), 점선은 다음 단계로 가는 경우와 실패하는 경우의 예시입니다. 예측이 아닙니다.")
     }
 }
 
