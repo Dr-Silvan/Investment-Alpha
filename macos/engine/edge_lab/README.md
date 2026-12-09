@@ -50,8 +50,19 @@ python -m edge_lab --replay /tmp/replay --harmonics --validate   # 2단계: vali
 
 **Harmonics**: `historical_replay.py`가 만들지 않으므로 `--harmonics`가 실시간 스캔과 같은 규칙(`harmonics.timeline` + `harmonic_signals.evaluate`, 200봉 준비)으로 다시 만들고, 잘라낸 이력과 같은 결과인지 표본 검사합니다.
 
+## 종목 확대 (`edge_lab.universe`)
+
+```bash
+python -m edge_lab.universe --tickers sp500.csv --history /tmp/sp500 --asof 2026-12-08
+python historical_replay.py --history /tmp/sp500 --watchlist /tmp/sp500/watchlist.json \
+  --output /tmp/replay-sp500 --asof 2026-12-08
+python -m edge_lab --replay /tmp/replay-sp500 --harmonics --validate
+```
+
+티커 목록(한 줄에 하나, 또는 `Symbol` 열이 있는 CSV)의 일봉을 받아 저장하고, 깨끗하게 받은 종목만 `watchlist.json`에, 제외한 종목과 이유는 `download_log.json`에 남깁니다. 이미 받은 종목은 건너뛰므로 중간에 끊겨도 다시 실행하면 이어집니다. Yahoo 공개 차트(앱과 같은 출처)를 쓰므로 해당 호스트로 나가는 네트워크가 필요합니다.
+
 ## 한계
 
 - 저장소의 23종목처럼 작은 종목군에서는 칸마다 독립 구간이 10~50개라 대부분 `표본 부족`이 나옵니다. 판정력을 높이려면 종목 수를 늘려야 합니다.
-- 현재 관심종목으로 재생하면 생존편향이 남습니다.
+- 현재 관심종목이나 현재 S&P 500 구성종목으로 재생하면 생존편향이 남습니다(상장폐지·편출 종목 없음).
 - 배당 제외. 시장 국면별 기준선과 SPY 대비 초과수익은 아직 없습니다.
