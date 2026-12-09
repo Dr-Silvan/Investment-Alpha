@@ -1,5 +1,6 @@
 """Research v3: causal recovery memory; no orders or notifications.
 Every numeric cutoff is exploratory, not a calibrated production rule.
+Usage: research only and currently unused. Nothing in the app, scan, alerts or tools imports it.
 """
 from dataclasses import dataclass
 import math

@@ -44,7 +44,7 @@ struct MarketLetterCard:View {
                 Image(systemName:"envelope.badge.shield.half.filled").foregroundStyle(Desk.yellow)
                 Text("오늘의 시장 편지").font(.system(size:14,weight:.semibold,design:.serif))
                 Spacer()
-                Text(letter?.enabled==true ? "자동 브리핑 켜짐":"자동 브리핑 꺼짐").font(.system(size:10)).foregroundStyle(Desk.muted)
+                Text(letter?.enabled==true ? "자동 브리핑 켜짐":"자동 브리핑 꺼짐").font(.system(size:11)).foregroundStyle(Desk.muted)
                 Button(action:settings){Image(systemName:"gearshape")}.buttonStyle(.plain).accessibilityLabel("브리핑 설정")
             }
             Button(action:{expanded=true;refresh()}) {
@@ -55,13 +55,18 @@ struct MarketLetterCard:View {
                 Text(letter.session+" · "+letter.headline).font(.system(size:12,weight:.semibold))
                 Text(letter.summary).font(.system(size:11)).lineLimit(3)
                 DisclosureGroup("시장 편지 펼치기 · 뉴스·일정·출처",isExpanded:$expanded) {
-                    ScrollView {Text((try? AttributedString(markdown:letter.body,options:.init(interpretedSyntax:.inlineOnlyPreservingWhitespace))) ?? AttributedString(letter.body)).font(.system(size:12)).lineSpacing(5).frame(maxWidth:.infinity,alignment:.leading).textSelection(.enabled)}.frame(maxHeight:330)
-                    Text("AI 요약 · 생성 "+letter.generatedAt+String(format:" · 예상 API $%.3f",letter.estimatedCost)).font(.system(size:9)).foregroundStyle(Desk.muted)
+                    ScrollView {Text((try? AttributedString(markdown:letter.body,options:.init(interpretedSyntax:.inlineOnlyPreservingWhitespace))) ?? AttributedString(letter.body))
+                        .font(.system(size:12))
+                        .lineSpacing(5)
+                        .frame(maxWidth:.infinity,alignment:.leading)
+                        .textSelection(.enabled)}
+                        .frame(maxHeight:330)
+                    Text("AI 요약 · 생성 "+letter.generatedAt+String(format:" · 예상 API $%.3f",letter.estimatedCost)).font(.system(size:10)).foregroundStyle(Desk.muted)
                 }.font(.system(size:11))
             } else {
                 Text(letter?.status ?? "설정에서 API 키를 저장하고 브리핑을 켜주세요.").font(.system(size:11)).foregroundStyle(Desk.muted)
             }
-            if let letter=letter,!letter.headline.isEmpty {Text(letter.status).font(.system(size:10)).foregroundStyle(Desk.muted)}
+            if let letter=letter,!letter.headline.isEmpty {Text(letter.status).font(.system(size:11)).foregroundStyle(Desk.muted)}
             if let history=letter?.history,!history.isEmpty {
                 DisclosureGroup("이전 시장 편지 · "+String(history.count)+"건") {
                     ScrollView {

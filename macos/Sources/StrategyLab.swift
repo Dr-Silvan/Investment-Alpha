@@ -89,7 +89,10 @@ struct StrategyLabView:View {
                 StageReportControls()
                 LazyVGrid(columns:[GridItem(.flexible()),GridItem(.flexible())],spacing:12) {
                     ForEach(candidates,id:\.0) {item in
-                        HStack(alignment:.top,spacing:14){Text(item.0).font(.system(size:17,weight:.bold,design:.monospaced)).foregroundStyle(Desk.green).frame(width:34);VStack(alignment:.leading,spacing:5){Text(item.1).font(.headline);Text(item.2).font(.system(size:12)).foregroundStyle(Desk.muted)};Spacer()}.padding(16).frame(maxWidth:.infinity,alignment:.leading).background(Desk.sheet.opacity(0.6)).cornerRadius(8)
+                        HStack(alignment:.top,spacing:14){Text(item.0).font(.system(size:17,weight:.bold,design:.monospaced)).foregroundStyle(Desk.green).frame(width:34)
+                        VStack(alignment:.leading,spacing:5){Text(item.1).font(.headline)
+                        Text(item.2).font(.system(size:12)).foregroundStyle(Desk.muted)}
+                        Spacer()}.padding(16).frame(maxWidth:.infinity,alignment:.leading).background(Desk.sheet.opacity(0.6)).cornerRadius(8)
                     }
                 }
                 DisclosureGroup("실험 기준 · 저장과 해석") {

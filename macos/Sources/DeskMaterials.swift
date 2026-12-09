@@ -52,7 +52,16 @@ struct DeskOrnament: View {
     var body: some View {
         ZStack {
             Ellipse().fill(.black.opacity(0.25)).frame(width:94,height:28).offset(y:16)
-            RoundedRectangle(cornerRadius:7).fill(LinearGradient(colors:[Color(hex:0x48504B),Color(hex:0x101C1C)],startPoint:.topLeading,endPoint:.bottomTrailing)).frame(width:40,height:43).rotationEffect(.degrees(-8)).overlay(Circle().fill(Color(hex:0x101A18)).frame(width:22,height:22).overlay(Circle().stroke(Color(hex:0x9A8457),lineWidth:3)).offset(y:-4))
+            RoundedRectangle(cornerRadius:7)
+                .fill(LinearGradient(colors:[Color(hex:0x48504B),Color(hex:0x101C1C)],startPoint:.topLeading,endPoint:.bottomTrailing))
+                .frame(width:40,height:43)
+                .rotationEffect(.degrees(-8))
+                .overlay(Circle()
+                .fill(Color(hex:0x101A18))
+                .frame(width:22,height:22)
+                .overlay(Circle()
+                .stroke(Color(hex:0x9A8457),lineWidth:3))
+                .offset(y:-4))
             Canvas(rendersAsynchronously:true) {ctx,size in
                 var feather=Path();feather.move(to:CGPoint(x:39,y:66));feather.addCurve(to:CGPoint(x:100,y:0),control1:CGPoint(x:34,y:29),control2:CGPoint(x:77,y:0));feather.addCurve(to:CGPoint(x:39,y:66),control1:CGPoint(x:97,y:40),control2:CGPoint(x:68,y:51));feather.closeSubpath()
                 ctx.fill(feather,with:.linearGradient(Gradient(colors:[Color(hex:0xF0E6CF),Color(hex:0xAE9874)]),startPoint:CGPoint(x:60,y:0),endPoint:CGPoint(x:80,y:65)))
@@ -79,7 +88,7 @@ struct DeskBell: View {
                     Circle().stroke(Color(hex:0xE8CF90).opacity(0.6),lineWidth:1).frame(width:43,height:43)
                     Circle().fill(Color(hex:0xE2C483)).frame(width:13,height:13).shadow(color:.black.opacity(0.4),radius:2,y:2)
                 }.scaleEffect(pressed && !reduce ? 0.93:1)
-                VStack(alignment:.leading,spacing:5){Text(loading ? "연결 중" : enabled ? "알림 켜짐":"알림 꺼짐").font(.system(size:13,weight:.semibold));Text("TELEGRAM BELL").font(.system(size:9,design:.monospaced)).tracking(1.4).opacity(0.65)}
+                VStack(alignment:.leading,spacing:5){Text(loading ? "연결 중" : enabled ? "알림 켜짐":"알림 꺼짐").font(.system(size:13,weight:.semibold));Text("TELEGRAM BELL").font(.system(size:10,design:.monospaced)).tracking(1.4).opacity(0.65)}
             }.foregroundStyle(Desk.parchment).contentShape(Rectangle())
         }.buttonStyle(.plain).disabled(loading).help("알림 발송만 전환 · 자동 검사와 기록은 유지")
         .onChange(of:enabled){old,new in
@@ -101,7 +110,7 @@ struct FolioRow: View {
                 Rectangle().fill(stock.status.contains("매수") ? Desk.green:stock.status.contains("의심") || stock.status.contains("관찰") ? Desk.yellow:Desk.muted).frame(width:4)
                 VStack(alignment:.leading,spacing:6){Text(stock.symbol).font(.system(size:17,weight:.semibold,design:.serif));Text(stock.status).font(.system(size:11)).foregroundStyle(Desk.muted).lineLimit(2)}
                 Spacer(minLength:0)
-                Image(systemName:"arrow.up.left").font(.system(size:10)).opacity(hover ? 0.8:0.25)
+                Image(systemName:"arrow.up.left").font(.system(size:11)).opacity(hover ? 0.8:0.25)
             }.padding(.vertical,12).padding(.horizontal,12).frame(minHeight:63).background{PaperSurface().shadow(color:.black.opacity(0.15),radius:2,x:2,y:3)}
                 .overlay(Rectangle().stroke(Color(hex:0xB7A17A),lineWidth:0.6))
                 .offset(x:hover && !reduce ? -6:0)

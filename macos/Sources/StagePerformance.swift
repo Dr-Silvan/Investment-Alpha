@@ -86,7 +86,9 @@ private struct StagePerformancePanel:View {
             let r=sample.record
             // Never expose an outcome unavailable on the displayed analysis date.
             if let exit=r.exitDate,exit<=session {return r}
-            return PerformanceRecord(id:r.id,ticker:r.ticker,session:r.session,strategy:r.strategy,layer:r.layer,kind:r.kind,cohort:r.cohort,rule:r.rule,days:r.days,status:"pending",features:r.features,returnValue:nil,maxGain:nil,maxLoss:nil,excess:nil,provenance:r.provenance,entryDate:r.entryDate,entryPrice:r.entryPrice,exitDate:nil,entryMethod:r.entryMethod,reason:r.reason,episodeEnd:r.episodeEnd)
+            return PerformanceRecord(id:r.id,ticker:r.ticker,session:r.session,strategy:r.strategy,layer:r.layer,kind:r.kind,cohort:r.cohort,
+                rule:r.rule,days:r.days,status:"pending",features:r.features,returnValue:nil,maxGain:nil,maxLoss:nil,excess:nil,provenance:r.provenance,
+                entryDate:r.entryDate,entryPrice:r.entryPrice,exitDate:nil,entryMethod:r.entryMethod,reason:r.reason,episodeEnd:r.episodeEnd)
         }
     }
     var body:some View {
