@@ -107,7 +107,7 @@ def snapshot():
                 nextDue=due,lastSession=state.get('last_checked_session',''),lastCompleted=state.get('completed_session',''),
                 lastCompletedAt=state.get('completed_utc',''),failedTickers=list(state.get('failed_tickers',{})),
                 stocks=stocks,events=event_list,history=history,generatedAt=store.utc(),
-                companyIntelligence=__import__('company_intelligence').overview(ROOT),performance=__import__('watchlist_actions').performance_view(ROOT),valuations=__import__('valuation_light').view(ROOT),marketSummary=None,latestMarket=latest_market,briefing=None)
+                companyIntelligence=__import__('company_intelligence').overview(ROOT),performance=__import__('watchlist_actions').performance_view(ROOT),valuations=__import__('valuation_light').view(ROOT),marketSummary=None,latestMarket=latest_market)
 
 def validate(symbol):
     symbol=symbol.strip().upper();store._symbols(symbol)
@@ -122,7 +122,7 @@ def validate(symbol):
     return row
 
 def main():
-    p=argparse.ArgumentParser();p.add_argument('action',choices=['screening-analyze','company-preview','company-import','screening-preview','screening-apply','company-calendar','company-note','company-export','bulk-add','bulk-remove','manual-scan','performance-register','snapshot','add','remove','notifications','briefing','briefing-key-check','briefing-refresh']);p.add_argument('value',nargs='?');a=p.parse_args()
+    p=argparse.ArgumentParser();p.add_argument('action',choices=['screening-analyze','company-preview','company-import','screening-preview','screening-apply','company-calendar','company-note','company-export','bulk-add','bulk-remove','manual-scan','performance-register','snapshot','add','remove','notifications']);p.add_argument('value',nargs='?');a=p.parse_args()
     if a.action=='snapshot':return snapshot()
     if a.action.startswith(('company-','screening-')):
         from company_intelligence import command
@@ -131,8 +131,6 @@ def main():
         from watchlist_actions import execute
         with contextlib.redirect_stdout(io.StringIO()):
             return execute(a.action,a.value,ROOT)
-    if a.action.startswith('briefing'):
-        return dict(ok=False,error='시장 편지 기능은 종료되었습니다. 기존 기록은 보관됩니다.')
     if a.action=='notifications':
         if a.value not in ('on','off'):raise ValueError('알림 설정을 확인해 주세요.')
         store.set_notifications(a.value=='on');return dict(ok=True)
