@@ -265,7 +265,7 @@ struct SignalCard: View {
 struct DeskView: View {
     @StateObject var model=DeskModel()
     @StateObject private var ledgerHost=LedgerHost()
-    @State private var deskPage=0
+    @AppStorage("deskPage") private var deskPage=0
     @AppStorage("decisionDocumentPreview") private var decisionPreview=false
     @State private var selectedDate:String?
     @State private var selectedTicker:String?
@@ -301,12 +301,12 @@ struct DeskView: View {
         VStack(spacing:0) {
             header
             HStack(spacing:12){
-                Button {deskPage=0} label:{Label("I · 시장 관측",systemImage:"waveform.path.ecg").padding(.horizontal,16).padding(.vertical,9).background(deskPage==0 ? Desk.parchment:Desk.wood).foregroundStyle(deskPage==0 ? Desk.ink:Desk.parchment)}
-                Button {deskPage=1} label:{Label("II · 투자 장부",systemImage:"book.closed").padding(.horizontal,16).padding(.vertical,9).background(deskPage==1 ? Desk.parchment:Desk.wood).foregroundStyle(deskPage==1 ? Desk.ink:Desk.parchment)}
-                Button {deskPage=2} label:{Label("III · 전략 연구",systemImage:"chart.xyaxis.line").padding(.horizontal,16).padding(.vertical,9).background(deskPage==2 ? Desk.parchment:Desk.wood).foregroundStyle(deskPage==2 ? Desk.ink:Desk.parchment)}
-                Button {deskPage=3} label:{Label("IV · 기업 정보",systemImage:"building.2").padding(.horizontal,16).padding(.vertical,9).background(deskPage==3 ? Desk.parchment:Desk.wood).foregroundStyle(deskPage==3 ? Desk.ink:Desk.parchment)}
+                Button {deskPage=0} label:{Label("I · 시장 관측",systemImage:"waveform.path.ecg").padding(.horizontal,16).padding(.vertical,9).background(deskPage==0 ? Desk.parchment:Desk.wood).foregroundStyle(deskPage==0 ? Desk.ink:Desk.parchment)}.keyboardShortcut("1",modifiers:.command).help("⌘1")
+                Button {deskPage=1} label:{Label("II · 투자 장부",systemImage:"book.closed").padding(.horizontal,16).padding(.vertical,9).background(deskPage==1 ? Desk.parchment:Desk.wood).foregroundStyle(deskPage==1 ? Desk.ink:Desk.parchment)}.keyboardShortcut("2",modifiers:.command).help("⌘2")
+                Button {deskPage=2} label:{Label("III · 전략 연구",systemImage:"chart.xyaxis.line").padding(.horizontal,16).padding(.vertical,9).background(deskPage==2 ? Desk.parchment:Desk.wood).foregroundStyle(deskPage==2 ? Desk.ink:Desk.parchment)}.keyboardShortcut("3",modifiers:.command).help("⌘3")
+                Button {deskPage=3} label:{Label("IV · 기업 정보",systemImage:"building.2").padding(.horizontal,16).padding(.vertical,9).background(deskPage==3 ? Desk.parchment:Desk.wood).foregroundStyle(deskPage==3 ? Desk.ink:Desk.parchment)}.keyboardShortcut("4",modifiers:.command).help("⌘4")
                 Spacer()
-                Toggle("분석 문서 · 연구",isOn:$decisionPreview).toggleStyle(.switch).foregroundStyle(Desk.paper).frame(width:190)
+                if deskPage==0 {Toggle("분석 문서 · 연구",isOn:$decisionPreview).toggleStyle(.switch).foregroundStyle(Desk.paper).frame(width:190)}
             }.buttonStyle(.plain).padding(.horizontal,22).padding(.bottom,8)
             if deskPage==3 {CompanyWorkspace(model:model)} else if deskPage==2 {StrategyLabView()} else if deskPage==1 {InvestmentLedger(host:ledgerHost)} else {
             HStack(alignment:.top,spacing:18) {
@@ -347,7 +347,7 @@ struct DeskView: View {
                 ZStack {Circle().stroke(Desk.parchment.opacity(0.4),lineWidth:1).frame(width:48,height:48);Image(systemName:"waveform.path.ecg").font(.system(size:23,weight:.light))}.foregroundStyle(Desk.parchment)
                 VStack(alignment:.leading,spacing:6){Text("주식 관측소").font(.system(size:28,weight:.regular,design:.serif)).tracking(3);Text("THE NIGHT OBSERVATORY  /  시장 관측 장부").font(.system(size:10,design:.monospaced)).tracking(1.2).opacity(0.65)}
                 Spacer()
-                Button {showSettings=true} label:{Image(systemName:"gearshape").font(.system(size:18))}.buttonStyle(.plain).accessibilityLabel("설정")
+                Button {showSettings=true} label:{Image(systemName:"gearshape").font(.system(size:18))}.buttonStyle(.plain).accessibilityLabel("설정").keyboardShortcut(",",modifiers:.command).help("설정 (⌘,)")
                 DeskOrnament()
                 VStack(alignment:.trailing,spacing:7){Text(model.data==nil ? "기록을 읽는 중…":model.data?.engineRegistered==true && model.data?.engineEnabled==true ? "● 자동 검사 등록됨":"자동 검사 상태 확인 필요");Text("다음 관측  "+localTime(model.data?.nextDue ?? "")).opacity(0.7)}.font(.system(size:11))
                 DeskBell(enabled:model.data?.notificationsEnabled==true,loading:model.busy || model.data==nil){model.toggleNotifications()}
@@ -544,6 +544,10 @@ struct ObservatorySettings:View {
             Text("주식 관측소 설정").font(.title2)
             Toggle("종목 신호 텔레그램 알림",isOn:Binding(get:{model.data?.notificationsEnabled ?? false},set:{model.command(["notifications",$0 ? "on":"off"])})).disabled(model.busy)
             Text("자동 검사와 기록은 앱을 닫아도 유지됩니다. 시장 편지 기능은 종료했으며 기존 편지는 보관되어 있습니다.").font(.caption)
+            Button("데이터 폴더 열기",systemImage:"folder") {
+                let folder=FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/PulseDesk")
+                NSWorkspace.shared.open(folder)
+            }.help("~/Library/Application Support/PulseDesk")
             Button("닫기"){dismiss()}
         }.padding(28).frame(width:420).background(Desk.sheet).foregroundStyle(Desk.ink)
     }
