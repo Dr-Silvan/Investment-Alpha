@@ -149,6 +149,7 @@ struct StageChartView:View {
                 var line=Path();line.move(to:CGPoint(x:x(i),y:24));line.addLine(to:CGPoint(x:x(i),y:size.height-24))
                 ctx.stroke(line,with:.color(Desk.line.opacity(0.55)),lineWidth:0.8)
                 let m=Int(points[i].date.dropFirst(5).prefix(2)) ?? 0
+                if x(i)>split-70 {continue}  // leave room for the last session's date
                 ctx.draw(Text("\(m)월").font(.system(size:11,weight:.medium)).foregroundColor(Desk.ink.opacity(0.75)),at:CGPoint(x:x(i),y:size.height-4),anchor:.bottom)
             }
             // Clusters: one shaded band each, one label each (no per-level lines).
@@ -253,7 +254,9 @@ struct StageChartView:View {
             for (t,ty) in zip(tags,Self.spread(tags.map{$0.1},gap:24,top:16,bottom:size.height-30)) {
                 Self.tag(ctx,t.0,CGPoint(x:right,y:ty),UnitPoint(x:1,y:0.5),t.2)
             }
-            ctx.draw(Text(session).font(.caption).foregroundColor(Desk.muted),at:CGPoint(x:split,y:size.height-2),anchor:.bottomTrailing)
+            let md=session.dropFirst(5).split(separator:"-").compactMap{Int($0)}
+            ctx.draw(Text(md.count==2 ? "\(md[0])/\(md[1])":session).font(.system(size:11,weight:.semibold)).foregroundColor(Desk.ink.opacity(0.75)),
+                     at:CGPoint(x:split,y:size.height-4),anchor:.bottom)
         }.accessibilityLabel("색칠된 띠는 여러 근거가 겹친 지지·목표·저항 구간, 실선은 실제 종가, 빨강·초록 선은 스윙 저점·고점에서 다시 시작하는 Dynamic AVWAP(Swing 전략), 점선은 다음 단계로 가는 경우와 실패하는 경우의 예시입니다. 예측이 아닙니다.")
     }
 }
