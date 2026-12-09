@@ -66,3 +66,18 @@ python -m edge_lab --replay /tmp/replay-sp500 --harmonics --validate
 - 저장소의 23종목처럼 작은 종목군에서는 칸마다 독립 구간이 10~50개라 대부분 `표본 부족`이 나옵니다. 판정력을 높이려면 종목 수를 늘려야 합니다.
 - 현재 관심종목이나 현재 S&P 500 구성종목으로 재생하면 생존편향이 남습니다(상장폐지·편출 종목 없음).
 - 배당 제외. 시장 국면별 기준선과 SPY 대비 초과수익은 아직 없습니다.
+
+## Stage 연구 (`python -m edge_lab.stage_study`)
+
+매수 후보를 새 Stage 체계(0 환경 → 1 신호 → 2 자리 → 3 반응 → 4 진입 → 5 관리)로 통과시켜 실제 거래처럼 관리하고, 같은 종목 무작위 날짜에 같은 가격 지도·같은 청산 규칙을 적용한 거래와 비교합니다. 설계 문서: Stage 전략 설계안(2026-12-09).
+
+```bash
+python -m edge_lab.universe --tickers spy.txt --history /tmp/spy --asof YYYY-MM-DD   # SPY (Stage 0 시장 환경)
+python -m edge_lab.stage_study --replay /tmp/replay --market /tmp/spy/SPY.json        # 기본: 개발 종목 · 봉인 전 기간
+```
+
+- `price_map.py`: Volume Profile(피벗 20/20, 25칸, 가치영역 68%, dgtrd "Volume Profile, Pivot Anchored" 이식), 피보나치 되돌림·확장, EMA21/50/89, 스윙 3/3, 전략 가격. 서로 다른 근거 2개 이상이 0.5×ATR 안에 모인 곳만 구간(최대 폭 1.5×ATR). 피벗은 확정일(피벗 + 오른쪽 봉 수)부터만 씁니다.
+- `stages.py`: 단계 규칙과 청산(손절 우선, T1 절반 익절 후 본전 손절, T2 또는 EMA21 종가 이탈, 시간 손절 20/40일). 모든 숫자는 `RULES`에 고정.
+- 보조 점수: 모멘텀·자금 흐름·추세 강도·패턴·다이버전스 5개 계열 중 "좋음"인 수. 단계를 막지 않고 표시·비교만 합니다.
+- 결과: `stages.md`(깔때기, 진입 거래 성적, 기다린 값어치, 조건 빼보기, 점수·계열·환경 등급별), `stages.json`, `episodes.jsonl`.
+- 조건 빼보기와 계열별 표는 탐색용입니다. 최종 판정은 규칙을 확정한 뒤 처음 보는 종목군으로 한 번만 합니다.
