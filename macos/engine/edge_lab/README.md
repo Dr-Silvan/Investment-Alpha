@@ -1,4 +1,4 @@
-# Edge Lab (1단계)
+# Edge Lab
 
 질문 하나에 답합니다: **전략의 매수 후보 날에 산 것이, 같은 종목을 같은 기간 아무 날에나 산 것보다 비용을 빼고도 나은가?**
 
@@ -10,10 +10,11 @@
 cd macos/engine
 python historical_replay.py --history tests/fixtures/primary_baseline_v1/history \
   --watchlist WATCHLIST.json --output /tmp/replay --asof 2026-10-21
-python -m edge_lab --replay /tmp/replay            # /tmp/replay/edge/edge.md, edge.json 생성
+python -m edge_lab --replay /tmp/replay                          # 1단계: edge.md, edge.json
+python -m edge_lab --replay /tmp/replay --harmonics --validate   # 2단계: validation.md, validation.json
 ```
 
-옵션: `--horizons 2 10 20`, `--cost-bps 10`(편도), `--sims 2000`, `--seed 0`, `--keep-overlaps`.
+옵션: `--horizons 2 10 20`, `--cost-bps 10`(편도), `--sims 2000`, `--seed 0`, `--keep-overlaps`, `--harmonics`(Harmonics 매수 후보 추가), `--validate`, `--holdout-start YYYY-MM-DD`, `--reserved T1,T2,...`, `--ledger 경로`.
 
 ## 방법
 
@@ -24,9 +25,33 @@ python -m edge_lab --replay /tmp/replay            # /tmp/replay/edge/edge.md, e
 - **p / q**: 같은 종목 구성으로 무작위 날짜를 2,000번 뽑았을 때 평균이 전략 이상인 비율, 그리고 전략×보유일 전체에 대한 Benjamini-Hochberg 보정값.
 - **판정**: 독립 구간 30 미만이면 `표본 부족`. 신뢰구간 하한 > 0 이고 q < 0.05 이면 `표본 내 우위 후보`. 상한 < 0 이면 `무작위보다 나쁨`. 나머지는 `우위 근거 없음`.
 
-## 한계 (2단계 이후 과제)
+## 2단계: 처음 보는 데이터에서도 유지되는가 (`--validate`)
 
-- 표본 내 결과입니다. 기간 봉인·워크포워드·예약 종목 검증 전에는 우위로 확정하지 않습니다.
+종목을 기호 해시로 개발 절반과 예약 절반으로 고정 분할하고, 기간을 개발 구간과 봉인 구간(기본: 마지막 40%)으로 나눕니다. 각 칸은 그 칸의 종목·기간으로 다시 만든 기준선 대비 초과수익입니다.
+
+| 칸 | 종목 | 기간 |
+|---|---|---|
+| 개발 | 개발 종목 | 봉인 전 |
+| 봉인 기간 | 개발 종목 | 봉인 구간 |
+| 예약 종목 | 예약 종목 | 봉인 전 |
+| 둘 다 처음 | 예약 종목 | 봉인 구간 |
+
+`양(+)인 해`는 전체 종목으로 연도별 표를 만들었을 때 초과수익이 양수인 해의 수입니다.
+
+판정(결과를 본 뒤 바꾸면 새 연구로 취급):
+
+- `검증 통과`: 개발 칸이 1단계 기준의 `표본 내 우위 후보`이고, 나머지 세 칸 모두 독립 구간 10 이상, 초과수익이 양수이면서 개발 칸의 절반 이상, 양수인 해가 60% 이상.
+- `약해짐`: 세 칸 모두 양수지만 위 조건 일부 미달.
+- `검증 실패`: 세 칸 중 하나라도 0 이하.
+- `방향 일관 · 표본 부족`: 개발 칸 표본이 작아 검정은 못 하지만, 네 칸 모두 양수이고 양수인 해가 60% 이상.
+- `개발 표본 부족`, `검증 표본 부족`, `개발 구간 우위 없음`.
+
+**봉인 장부**: `--validate`를 실행할 때마다 규칙 해시와 봉인 구간을 `~/.pulsedesk/edge_holdout_ledger.jsonl`에 남깁니다. 같은 봉인 구간을 다른 규칙 버전이 이미 봤다면 보고서에 경고가 붙습니다. 규칙을 고쳐가며 같은 봉인 구간을 반복해서 보면 봉인 구간도 개발 데이터가 되기 때문입니다.
+
+**Harmonics**: `historical_replay.py`가 만들지 않으므로 `--harmonics`가 실시간 스캔과 같은 규칙(`harmonics.timeline` + `harmonic_signals.evaluate`, 200봉 준비)으로 다시 만들고, 잘라낸 이력과 같은 결과인지 표본 검사합니다.
+
+## 한계
+
+- 저장소의 23종목처럼 작은 종목군에서는 칸마다 독립 구간이 10~50개라 대부분 `표본 부족`이 나옵니다. 판정력을 높이려면 종목 수를 늘려야 합니다.
 - 현재 관심종목으로 재생하면 생존편향이 남습니다.
-- Harmonics는 재생 코드가 아직 만들지 않아 빠집니다.
-- 배당 제외, 시장 국면별 기준선과 SPY 대비 초과수익은 아직 없습니다.
+- 배당 제외. 시장 국면별 기준선과 SPY 대비 초과수익은 아직 없습니다.
