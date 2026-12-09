@@ -56,6 +56,9 @@ struct StageChartView:View {
         if let z=chart?.zone {return [StageBand(low:z.low,high:z.high,kind:"support",families:[],members:[])]}
         return []
     }
+    func bandText(_ b:StageBand)->String {
+        (b.isPoint ? b.title+" "+money(b.low):b.title+" "+money(b.low)+"–"+money(b.high))+(b.families.isEmpty ? "":" · 근거 \(b.families.count)")
+    }
     func visible(_ b:StageBand)->Bool {b.kind=="support" ? showSupport:showResistance}
     var range:(Double,Double)? {
         var values=points.map(\.close)+avwapLines.flatMap{$0.points.map(\.1.value)}
@@ -121,8 +124,15 @@ struct StageChartView:View {
         Canvas(rendersAsynchronously:true) {ctx,size in
             guard points.count>1,let (lo,hi)=range else {return}
             // Left gutter for the price axis; right side keeps room for the tags so they never cover the price.
-            let hasTags = !avwapLines.isEmpty || !(chart?.levels ?? []).isEmpty
-            let left:CGFloat=54,right=size.width-12,split=size.width*(scenario != nil ? 0.62:hasTags ? 0.78:0.94)
+            // Every label lives in the right-hand column; the price area stops before the widest one,
+            // so no label box ever covers the chart.
+            let shownBands=bands.filter{visible($0) && $0.high>=lo && $0.low<=hi}
+            var labels:[String]=shownBands.map{bandText($0)}+(chart?.levels ?? []).map{$0.label+" "+money($0.price)}
+            if let l=avwapLines.last?.points.last?.1 {labels.append("AVWAP "+money(l.value))}
+            if let s=scenario {labels+=["↗ "+s.success,"↘ "+s.failure]}
+            let widest=labels.map{ctx.resolve(Text($0).font(.system(size:13,weight:.bold))).measure(in:CGSize(width:500,height:40)).width+12}.max() ?? 0
+            let left:CGFloat=54,right=size.width-12
+            let split=min(size.width*(scenario != nil ? 0.62:0.94),right-widest-(scenario != nil ? 90:16))
             func y(_ p:Double)->CGFloat {30+(hi-p)/(hi-lo)*(size.height-60)}
             func x(_ i:Int)->CGFloat {left+CGFloat(i)/CGFloat(points.count-1)*(split-left)}
             // Grid: price steps of 1·2·2.5·5×10^k chosen for about five lines, months on the time axis.
@@ -142,7 +152,7 @@ struct StageChartView:View {
                 ctx.draw(Text("\(m)월").font(.system(size:11,weight:.medium)).foregroundColor(Desk.ink.opacity(0.75)),at:CGPoint(x:x(i),y:size.height-4),anchor:.bottom)
             }
             // Clusters: one shaded band each, one label each (no per-level lines).
-            let shown=bands.filter{visible($0) && $0.high>=lo && $0.low<=hi}
+            let shown=shownBands
             for b in shown {
                 let c=Self.bandColor(b.kind)
                 let top=y(min(hi,b.high)),bottom=y(max(lo,b.low))
@@ -152,7 +162,6 @@ struct StageChartView:View {
                 edge.move(to:CGPoint(x:left,y:rect.maxY));edge.addLine(to:CGPoint(x:right,y:rect.maxY))
                 ctx.stroke(edge,with:.color(c.opacity(0.45)),lineWidth:1)
             }
-            let bandY=Self.spread(shown.map{y((min(hi,$0.high)+max(lo,$0.low))/2)},gap:26,top:16,bottom:size.height-30)
             // Price.
             var path=Path()
             for (i,p) in points.enumerated() {let pt=CGPoint(x:x(i),y:y(p.close));if i==0 {path.move(to:pt)} else {path.addLine(to:pt)}}
@@ -236,12 +245,10 @@ struct StageChartView:View {
             } else {
                 ctx.fill(Path(ellipseIn:CGRect(x:now.x-7,y:now.y-7,width:14,height:14)),with:.color(Desk.yellow))
             }
-            // Band labels on the left, over the price history.
-            for (b,ly) in zip(shown,bandY) {
-                let range=b.isPoint ? money(b.low):money(b.low)+"–"+money(b.high)
-                let count=b.families.isEmpty ? "":" · 근거 \(b.families.count)개"
-                Self.tag(ctx,Text(b.title+" "+range+count).font(.system(size:12,weight:.semibold)).foregroundColor(Self.bandColor(b.kind)),
-                         CGPoint(x:left+6,y:ly),UnitPoint(x:0,y:0.5),Self.bandColor(b.kind))
+            // Band labels join the right-hand column at their band's middle.
+            for b in shown {
+                let c=Self.bandColor(b.kind)
+                tags.append((Text(bandText(b)).font(.system(size:12,weight:.semibold)).foregroundColor(c),y((min(hi,b.high)+max(lo,b.low))/2),c))
             }
             for (t,ty) in zip(tags,Self.spread(tags.map{$0.1},gap:24,top:16,bottom:size.height-30)) {
                 Self.tag(ctx,t.0,CGPoint(x:right,y:ty),UnitPoint(x:1,y:0.5),t.2)
