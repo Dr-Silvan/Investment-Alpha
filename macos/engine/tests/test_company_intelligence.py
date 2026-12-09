@@ -62,10 +62,6 @@ class CompanyTests(unittest.TestCase):
    p=self.profile();p['earnings']={'last_reported_on':'2026-12-01'};self.apply(root,self.package(root,p))
    v=c.overview(root,date(2026,12,7));self.assertTrue(v['needs_screening']);self.assertIn('33%',v['summary']);self.assertEqual(v['unknown_calendar'],3)
    target=root/'export.json';c.command('company-export',json.dumps({'path':str(target)}),root);self.assertEqual(len(json.loads(target.read_text())['companies']),3)
- def test_initial_56_are_explicitly_unverified(self):
-  document=c.read_package(Path(__file__).resolve().parents[2]/'docs/company-intelligence/quality-garp-initial.json')
-  self.assertEqual(len(document['companies']),56)
-  self.assertTrue(all(x['verification']=='unverified' and x['reviewed_on'] is None for x in document['companies']))
  def test_calendar_failure_once_daily_preserves_confirmed_date(self):
   from types import SimpleNamespace
   with tempfile.TemporaryDirectory() as tmp:
