@@ -160,8 +160,8 @@ private struct StagePerformancePanel:View {
     }
     var body:some View {
         VStack(alignment:.leading,spacing:14) {
-            Text(strategy).font(.title3.bold())
             HStack(spacing:10) {
+                Text(strategy).font(.title3.bold())
                 Menu {
                     ForEach(0..<6,id:\.self) {s in
                         Button {stage=s} label:{s==current ? Label("Stage "+Self.names[s]+" (현재)",systemImage:"checkmark"):Label("Stage "+Self.names[s],systemImage:"circle")}
@@ -169,11 +169,10 @@ private struct StagePerformancePanel:View {
                 } label:{
                     HStack(spacing:6) {Text("Stage "+Self.names[stage]).font(.headline);Image(systemName:"chevron.down").font(.caption)}
                 }.menuStyle(.borderlessButton).fixedSize().padding(.horizontal,10).padding(.vertical,6)
-                    .background(Desk.yellow.opacity(0.12),in:RoundedRectangle(cornerRadius:8))
+                    .background(Desk.yellow.opacity(0.12),in:RoundedRectangle(cornerRadius:8)).help(Self.meaning[stage])
                 if stage==current {Text("현재 단계").font(.caption).foregroundStyle(Desk.yellow)}
                 else {Button("현재 단계로") {stage=current}.buttonStyle(.borderless).font(.caption)}
             }
-            Text(Self.meaning[stage]).font(.callout)
             if stage<5 && !planOn {Picker("보유 기간",selection:$days) {ForEach([2,10,20],id:\.self){Text("\($0)거래일").tag($0)}}.pickerStyle(.segmented)}
             Toggle(isOn:$withPlan) {Text("선착순 결과 · 손절·1차 목표·20일 중 먼저 닿은 것으로 청산").font(.callout.weight(.semibold))}
                 .toggleStyle(.checkbox)
