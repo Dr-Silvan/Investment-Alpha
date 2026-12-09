@@ -61,6 +61,17 @@ class LiveViewTests(unittest.TestCase):
                     self.assertTrue(all(b['low'] - 1e-9 <= m['price'] <= b['high'] + 1e-9 for m in b['members']))
         self.assertGreater(seen, 0)
 
+    def test_divergences_are_live_at_latest_bar(self):
+        b = bars('AVGO')
+        view = stage_view(b)
+        found = view['divergences']
+        self.assertTrue(found)
+        for d in found:
+            self.assertIn(d['vote'], ('buy', 'sell'))
+            self.assertIn(d['indicator'], ('RSI', 'Stochastic', 'MACD', 'CMF', 'OBV'))
+            self.assertLess(d['first'], d['second'])
+            self.assertLessEqual(d['confirmed'], b[-1]['date'])
+
     def test_view_uses_only_supplied_bars(self):
         cut = self.bars[:-300]
         view = stage_view(cut)

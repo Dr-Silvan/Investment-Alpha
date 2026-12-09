@@ -8,6 +8,7 @@ private struct DecisionItem:Decodable {
     let freshness_note:String?
     let stage_v2_stats:StageV2Ticker?;let stage_v2_error:String?
     let general_swings:[DecisionSwing]
+    let divergences:[DecisionDivergence]?
     var source_strategy:DecisionStrategy
     let strategy_documents:[DecisionStrategyDocument]
     func selecting(_ index:Int)->DecisionItem {
@@ -39,6 +40,8 @@ let transitions:[DecisionTransition]
 // Stage v2 (edge_lab) fields; absent only when the v2 calculation failed.
 let version:String?;let focus:String?;let summary:String?;let principles:[String]?;let validation:String?
 let strategy:String?;let grade:String?;let score:Int?;let badge:String?;let chart:StageChart?;let entry_window:EntryWindow?}
+/// A live divergence at the analysis date (price pivot vs indicator pivot, confirmed, not yet broken).
+private struct DecisionDivergence:Decodable {let indicator:String;let vote:String;let first:String;let second:String;let confirmed:String}
 private struct DecisionStageEvidence:Decodable {let session:String;let reason:String}
 private struct DecisionTransition:Decodable {let session:String;let reason:String}
 private struct DecisionCondition:Decodable {let status:String;let reason:String}
@@ -317,6 +320,13 @@ struct DecisionWorkspace:View {
         } else if let o=now("OBV"),let e=now("OBV_ema"),let slope=change("OBV_ema") {
             let side=o>e && slope>0 ? 1:o<e && slope<0 ? -1:0
             v.append(GaugeVote(name:"자금 흐름 OBV",detail:(o>=e ? "20일 평균 위":"20일 평균 아래")+" · 평균 "+(slope>0 ? "상승":slope<0 ? "하락":"보합"),side:side))
+        }
+        if let list=x.divergences {
+            let buy=Array(Set(list.filter{$0.vote=="buy"}.map(\.indicator))).sorted()
+            let sell=Array(Set(list.filter{$0.vote=="sell"}.map(\.indicator))).sorted()
+            let detail=!buy.isEmpty && !sell.isEmpty ? "강세·약세 함께 · 판단 보류"
+                :!buy.isEmpty ? "강세 · "+buy.joined(separator:", "):!sell.isEmpty ? "약세 · "+sell.joined(separator:", "):"최근 10일 없음"
+            v.append(GaugeVote(name:"다이버전스",detail:detail,side:!buy.isEmpty && sell.isEmpty ? 1:!sell.isEmpty && buy.isEmpty ? -1:0))
         }
         if let l=latestLow(x),let label=l.label {
             v.append(GaugeVote(name:"가격 구조",detail:label=="HL" ? "저점 높아짐":label=="LL" ? "저점 낮아짐":"저점 확인 중",side:label=="HL" ? 1:label=="LL" ? -1:0))
