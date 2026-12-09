@@ -104,3 +104,26 @@ class EntryWindowTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class GaugeSplitTests(unittest.TestCase):
+    def test_gauge_split_counts_match_plain_counts(self):
+        from edge_lab.stage_stats import finish, finish_gauge, ticker_stats
+        from edge_lab.stages import TickerData
+        from edge_lab.live import all_signals
+        b = bars('AVGO')
+        data = TickerData('AVGO', b, {})
+        total = ticker_stats(data, all_signals(data), gauge='events')
+        plain, split = finish(total), finish_gauge(total)
+        for strategy, stages in split.items():
+            for stage, horizons in stages.items():
+                for h, cells in horizons.items():
+                    n = plain[strategy][stage][h]['n']
+                    for prefix in ('x:', 'c:', 'r:'):
+                        self.assertEqual(sum(c['n'] for k, c in cells.items() if k.startswith(prefix)), n)
+
+    def test_view_carries_current_gauge(self):
+        view = stage_view(bars('AVGO'), with_stats=True)
+        g = view['stats']['gauge']
+        self.assertEqual(len(g['keys']), 3)
+        self.assertTrue(g['keys'][0].startswith('x:') and len(g['keys'][0]) == 11)

@@ -13,7 +13,12 @@ stage was reached:
 Success = return after 10bps per side > 0. Overlapping trades are not removed, so
 these are descriptive rates, not a validation (see edge_lab stage_study for that).
 
-CLI: python -m edge_lab.stage_stats HISTORY_DIR --market SPY.json --out stats.json
+With gauge=True the same results are also split by the analysis gauge on the decision
+day (edge_lab.gauge): by_gauge[strategy][stage][days][key], key = 'x:<votes>' (same nine
+votes), 'c:<buy>-<sell>' or 'r:<sell-share bucket>'. Stage 0 is stored once under '*'.
+Decision day: signal day (stages 0-2), reaction bar (3), the day before entry (4, 5).
+
+CLI: python -m edge_lab.stage_stats HISTORY_DIR --market SPY.json --out stats.json [--gauge]
 """
 import argparse
 import json
@@ -24,7 +29,8 @@ from .stages import RULES, TickerData, run_episode
 
 HORIZONS = (2, 10, 20)
 STRATEGIES = ('Discount 50', 'Discount 200', 'Swing AVWAP', 'Harmonics')
-VERSION = 'stage-v2-stats-1'
+VERSION = 'stage-v2-stats-2'
+MIN_EXACT = 10  # exact gauge keys with fewer cases are dropped from the bundled file
 
 
 def _empty():
@@ -52,15 +58,31 @@ def hold(bars, entry_index, entry_price, days, cost_bps=10):
             min(b['low'] for b in window) / buy - 1)
 
 
-def ticker_stats(data, signals, start=200, rules=RULES):
-    """Raw sums {strategy: {stage: {days|'rule': acc}}} for one ticker."""
+def ticker_stats(data, signals, start=200, rules=RULES, gauge=False):
+    """Raw sums {strategy: {stage: {days|'rule': acc}}} for one ticker (+ '_gauge' split).
+
+    gauge: False, 'events' (split stages 1-5 only) or 'full' (also the stage 0 baseline).
+    """
     bars = data.bars
     out = {s: {str(k): {} for k in range(6)} for s in STRATEGIES}
-    def put(strategy, stage, key, r):
+    g, split = None, {}
+    if gauge:
+        from .gauge import Gauge
+        g = Gauge(data)
+        memo = {}
+        def keys(i):
+            if i not in memo:
+                memo[i] = g.keys(i)
+            return memo[i]
+    def put(strategy, stage, key, r, day=None, all_strategies=False):
         if r is None:
             return
-        cell = out[strategy][str(stage)].setdefault(str(key), _empty())
-        _add(cell, *r)
+        if not all_strategies:
+            _add(out[strategy][str(stage)].setdefault(str(key), _empty()), *r)
+        if g is not None and day is not None and day >= 0:
+            cells = split.setdefault('*' if all_strategies else strategy, {}).setdefault(str(stage), {}).setdefault(str(key), {})
+            for k in keys(day):
+                _add(cells.setdefault(k, _empty()), *r)
     for d in HORIZONS:
         for i in range(start, len(bars) - 1):
             r = hold(bars, i + 1, bars[i + 1]['open'], d)
@@ -68,6 +90,8 @@ def ticker_stats(data, signals, start=200, rules=RULES):
                 break
             for s in STRATEGIES:
                 put(s, 0, d, r)
+            if gauge == 'full':  # every-day baseline split: costly, universe runs only
+                put(None, 0, d, r, i, all_strategies=True)
     for sig in signals:
         ep = run_episode(data, sig, rules)
         if ep.outcome == 'incomplete':
@@ -75,24 +99,37 @@ def ticker_stats(data, signals, start=200, rules=RULES):
         i = sig['index']
         nxt = bars[i + 1]['open'] if i + 1 < len(bars) else None
         for d in HORIZONS:
-            put(ep.strategy, 1, d, hold(bars, i + 1, nxt, d))
+            put(ep.strategy, 1, d, hold(bars, i + 1, nxt, d), i)
             if ep.stage >= 2:
-                put(ep.strategy, 2, d, hold(bars, i + 1, nxt, d))
+                put(ep.strategy, 2, d, hold(bars, i + 1, nxt, d), i)
             if ep.reaction is not None:
                 r = ep.reaction
-                put(ep.strategy, 3, d, hold(bars, r + 1, bars[r + 1]['open'] if r + 1 < len(bars) else None, d))
+                put(ep.strategy, 3, d, hold(bars, r + 1, bars[r + 1]['open'] if r + 1 < len(bars) else None, d), r)
             if ep.entry_session is not None:
-                put(ep.strategy, 4, d, hold(bars, ep.entry_index, ep.entry, d))
+                put(ep.strategy, 4, d, hold(bars, ep.entry_index, ep.entry, d), ep.entry_index - 1)
         if ep.ret is not None:
             last = data.index[ep.exit_session]
             window = bars[ep.entry_index:last + 1]
             buy = ep.entry * (1 + rules['cost_bps'] / 10000)
             put(ep.strategy, 5, 'rule', (ep.ret, max(b['high'] for b in window) / buy - 1,
-                                         min(b['low'] for b in window) / buy - 1))
+                                         min(b['low'] for b in window) / buy - 1), ep.entry_index - 1)
+    if g is not None:
+        out['_gauge'] = split
     return out
 
 
 def merge(total, part):
+    if '_gauge' in part:
+        part = dict(part)
+        g = part.pop('_gauge')
+        dst = total.setdefault('_gauge', {})
+        for s, stages in g.items():
+            for k, horizons in stages.items():
+                for h, cells in horizons.items():
+                    for key, acc in cells.items():
+                        cell = dst.setdefault(s, {}).setdefault(k, {}).setdefault(h, {}).setdefault(key, _empty())
+                        for f in acc:
+                            cell[f] += acc[f]
     for s, stages in part.items():
         for k, cells in stages.items():
             for key, acc in cells.items():
@@ -102,35 +139,54 @@ def merge(total, part):
     return total
 
 
+def _cell(a):
+    n = a['n']
+    r = lambda x: round(x, 5)
+    return dict(n=n, win=r(a['wins'] / n) if n else None, mean=r(a['ret'] / n) if n else None,
+                gain=r(a['gain'] / n) if n else None, draw=r(a['draw'] / n) if n else None)
+
+
 def finish(total):
-    """Sums -> {n, win, mean, gain, draw} (fractions)."""
+    """Sums -> {n, win, mean, gain, draw} (fractions). The gauge split is left out (finish_gauge)."""
     out = {}
     for s, stages in total.items():
+        if s == '_gauge':
+            continue
         for k, cells in stages.items():
             for key, a in cells.items():
-                n = a['n']
-                out.setdefault(s, {}).setdefault(k, {})[key] = dict(
-                    n=n, win=a['wins'] / n if n else None, mean=a['ret'] / n if n else None,
-                    gain=a['gain'] / n if n else None, draw=a['draw'] / n if n else None)
+                out.setdefault(s, {}).setdefault(k, {})[key] = _cell(a)
     return out
 
 
-def for_bars(bars, market=None, since=200):
+def finish_gauge(total, min_exact=0):
+    """by_gauge[strategy][stage][days][key] -> cell; exact keys below min_exact are dropped."""
+    out = {}
+    for s, stages in (total.get('_gauge') or {}).items():
+        for k, horizons in stages.items():
+            for h, cells in horizons.items():
+                kept = {key: _cell(a) for key, a in cells.items()
+                        if not (key.startswith('x:') and a['n'] < min_exact)}
+                out.setdefault(s, {}).setdefault(k, {})[h] = kept
+    return out
+
+
+def for_bars(bars, market=None, since=200, gauge=False):
     """Stats for one ticker's own history (used by the app). bars: list of dicts."""
     from .live import all_signals
     data = TickerData('LIVE', bars, market or {})
-    return finish(ticker_stats(data, all_signals(data, since), since))
+    total = ticker_stats(data, all_signals(data, since), since, gauge='events' if gauge else False)
+    return (finish(total), finish_gauge(total)) if gauge else finish(total)
 
 
 def _work(args):
-    path, market = args
+    path, market, gauge = args
     from .live import all_signals
     try:
         bars = json.loads(Path(path).read_text())['bars']
         if len(bars) < 260:
             return None
         data = TickerData(Path(path).stem, bars, market)
-        return ticker_stats(data, all_signals(data))
+        return ticker_stats(data, all_signals(data), gauge='full' if gauge else False)
     except Exception as e:
         return dict(error=f'{Path(path).stem}: {e}')
 
@@ -143,13 +199,14 @@ def main(argv=None):
     ap.add_argument('--out', required=True)
     ap.add_argument('--universe', default='S&P 500')
     ap.add_argument('--workers', type=int, default=4)
+    ap.add_argument('--gauge', action='store_true', help='also split results by the analysis gauge')
     a = ap.parse_args(argv)
     market = market_regime_from(a.market) if a.market else {}
     files = sorted(p for p in Path(a.history).glob('*.json') if p.stem.isupper())
     files = [p for p in files if p.stem not in ('SPY',)]
     total, used, errors, first, last = {}, 0, [], None, None
     with ProcessPoolExecutor(a.workers) as pool:
-        for path, part in zip(files, pool.map(_work, [(str(p), market) for p in files], chunksize=4)):
+        for path, part in zip(files, pool.map(_work, [(str(p), market, a.gauge) for p in files], chunksize=4)):
             if part is None:
                 continue
             if 'error' in part:
@@ -162,6 +219,9 @@ def main(argv=None):
             last = max(last or bars[-1]['date'], bars[-1]['date'])
     result = dict(version=VERSION, rules=RULES['version'], universe=a.universe, tickers=used,
                   start=first, end=last, horizons=list(HORIZONS), errors=errors, stats=finish(total))
+    if a.gauge:
+        result['by_gauge'] = finish_gauge(total, MIN_EXACT)
+        result['min_exact'] = MIN_EXACT
     Path(a.out).write_text(json.dumps(result, ensure_ascii=False, indent=1))
     print(f'{used} tickers, {len(errors)} errors -> {a.out}')
 
