@@ -208,29 +208,33 @@ def recent_divergences(data):
 
 
 def avwap_series(data, sessions=260, base_apt=20):
-    """Anchored VWAP curves for the chart, TradingView style: one from the latest swing-low
-    anchor (support) and one from the latest swing-high anchor (resistance), each drawn from
-    its anchor bar to the last bar. Anchors and the decaying VWAP formula are the production
-    Dynamic AVWAP's (engine.calculate, default settings)."""
+    """The single Dynamic AVWAP line, drawn like the TradingView indicator: each regime's curve
+    starts at its anchor pivot and runs until the next anchor takes over (support = anchored
+    at a swing low, resistance = at a swing high). Anchors and the decaying VWAP formula are
+    the production engine's (engine.calculate, default settings)."""
     import math
     from engine import calculate
     bars, states = data.objs, calculate(data.objs)
     apt = math.floor(max(5, min(300, base_apt)) + .5)
     alpha = 1 - math.exp(-math.log(2) / apt)
     index = {b.date: i for i, b in enumerate(bars)}
-    latest = {}
-    for s in states:
-        if s.anchor_date is not None:
-            latest[s.direction] = (s.anchor_date, s.anchor_price, s.anchor_label)
+    regimes = []  # (anchor date, price, label, direction, last index of the regime)
+    for i, s in enumerate(states):
+        if s.anchor_date is None:
+            continue
+        if regimes and regimes[-1][0] == s.anchor_date:
+            regimes[-1][4] = i
+        else:
+            regimes.append([s.anchor_date, s.anchor_price, s.anchor_label, s.direction, i])
     first = max(0, len(bars) - sessions)
     out = []
-    for direction, kind in ((1, 'support'), (-1, 'resistance')):
-        if direction not in latest:
+    for day, price, label, direction, end in regimes:
+        if end < first:
             continue
-        day, price, label = latest[direction]
+        kind = 'support' if direction == 1 else 'resistance'
         x = index[day]
         p, vol, pts = price * bars[x].volume, bars[x].volume, []
-        for j in range(x, len(bars)):
+        for j in range(x, end + 1):
             b = bars[j]
             p = (1 - alpha) * p + alpha * ((b.high + b.low + b.close) / 3) * b.volume
             vol = (1 - alpha) * vol + alpha * b.volume

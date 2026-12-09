@@ -15,7 +15,8 @@ struct StageBand:Decodable {
     var isPoint:Bool {high-low<1e-9}
 }
 struct StageChart:Decodable {let levels:[StageLevel];let zone:StageZone?;let bands:[StageBand]?;let scenario:StageScenario?;let entry_mark:StageEntryMark?;let avwap:[StageAVWAPLine]?}
-/// Swing · Dynamic AVWAP: curves anchored at the latest swing low (support) and swing high (resistance).
+/// Swing · Dynamic AVWAP: one line made of regimes, each starting at its anchor pivot
+/// (support = anchored at a swing low, red; resistance = at a swing high, green).
 struct StageAVWAPPoint:Decodable {let date:String;let value:Double}
 struct StageAVWAPLine:Decodable {let kind:String;let anchor:String;let price:Double;let label:String?;let points:[StageAVWAPPoint]}
 /// Holding episodes: where the (virtual) buy happened; the chart marks it and tracks the price from there.
@@ -156,18 +157,18 @@ struct StageChartView:View {
             var path=Path()
             for (i,p) in points.enumerated() {let pt=CGPoint(x:x(i),y:y(p.close));if i==0 {path.move(to:pt)} else {path.addLine(to:pt)}}
             ctx.stroke(path,with:.color(Desk.ink),lineWidth:2.6)
-            // Anchored VWAP curves (Swing strategy), each from its anchor pivot; the support
-            // anchor's low is carried right as a thin dashed level.
-            for (l,pts) in avwapLines {
+            // Dynamic AVWAP (Swing strategy): each regime from its anchor pivot; the current
+            // anchor's price is carried right as a thin dashed level.
+            for (k,(l,pts)) in avwapLines.enumerated() {
                 let c=Self.avwapColor(l.kind)
-                if l.kind=="support",let a=pts.first,l.price>=lo,l.price<=hi {
+                if k==avwapLines.count-1,let a=pts.first,l.price>=lo,l.price<=hi {
                     var level=Path();level.move(to:CGPoint(x:x(a.0),y:y(l.price)));level.addLine(to:CGPoint(x:split,y:y(l.price)))
                     ctx.stroke(level,with:.color(Desk.ink.opacity(0.7)),style:StrokeStyle(lineWidth:1.2,dash:[6,5]))
                 }
                 var line=Path()
-                for (k,(i,p)) in pts.enumerated() {
+                for (n,(i,p)) in pts.enumerated() {
                     let pt=CGPoint(x:x(i),y:y(p.value))
-                    if k==0 {line.move(to:pt)} else {line.addLine(to:pt)}
+                    if n==0 {line.move(to:pt)} else {line.addLine(to:pt)}
                 }
                 ctx.stroke(line,with:.color(c),style:StrokeStyle(lineWidth:3,lineCap:.round,lineJoin:.round))
             }
@@ -196,10 +197,9 @@ struct StageChartView:View {
             let now=CGPoint(x:split,y:y(current))
             // Right-hand tags: key prices and scenario outcomes, laid out together so they never overlap.
             var tags:[(Text,CGFloat,Color)]=[]
-            for (l,pts) in avwapLines {
-                guard let last=pts.last?.1,last.value>=lo,last.value<=hi else {continue}
+            if let (l,pts)=avwapLines.last,let last=pts.last?.1,last.value>=lo,last.value<=hi {
                 let c=Self.avwapColor(l.kind)
-                tags.append((Text((l.kind=="support" ? "AVWAP 지지 ":"AVWAP 저항 ")+money(last.value)).font(.system(size:12,weight:.bold)).foregroundColor(c),y(last.value),c))
+                tags.append((Text("AVWAP "+money(last.value)).font(.system(size:12,weight:.bold)).foregroundColor(c),y(last.value),c))
             }
             for l in (chart?.levels ?? []).filter({$0.price>=lo && $0.price<=hi}) {
                 // The entry level starts at the buy itself, so the dot sits on its own line.
@@ -247,7 +247,7 @@ struct StageChartView:View {
                 Self.tag(ctx,t.0,CGPoint(x:right,y:ty),UnitPoint(x:1,y:0.5),t.2)
             }
             ctx.draw(Text(session).font(.caption).foregroundColor(Desk.muted),at:CGPoint(x:split,y:size.height-2),anchor:.bottomTrailing)
-        }.accessibilityLabel("색칠된 띠는 여러 근거가 겹친 지지·목표·저항 구간, 실선은 실제 종가, 빨간·초록 곡선은 스윙 저점·고점에서 시작한 AVWAP(Swing 전략), 점선은 다음 단계로 가는 경우와 실패하는 경우의 예시입니다. 예측이 아닙니다.")
+        }.accessibilityLabel("색칠된 띠는 여러 근거가 겹친 지지·목표·저항 구간, 실선은 실제 종가, 빨강·초록 선은 스윙 저점·고점에서 다시 시작하는 Dynamic AVWAP(Swing 전략), 점선은 다음 단계로 가는 경우와 실패하는 경우의 예시입니다. 예측이 아닙니다.")
     }
 }
 
