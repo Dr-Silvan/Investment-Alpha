@@ -324,7 +324,7 @@ struct DecisionWorkspace:View {
         if let list=x.divergences {
             let buy=Array(Set(list.filter{$0.vote=="buy"}.map(\.indicator))).sorted()
             let sell=Array(Set(list.filter{$0.vote=="sell"}.map(\.indicator))).sorted()
-            let detail=!buy.isEmpty && !sell.isEmpty ? "강세·약세 함께 · 판단 보류"
+            let detail = !buy.isEmpty && !sell.isEmpty ? "강세·약세 함께 · 판단 보류"
                 :!buy.isEmpty ? "강세 · "+buy.joined(separator:", "):!sell.isEmpty ? "약세 · "+sell.joined(separator:", "):"최근 10일 없음"
             v.append(GaugeVote(name:"다이버전스",detail:detail,side:!buy.isEmpty && sell.isEmpty ? 1:!sell.isEmpty && buy.isEmpty ? -1:0))
         }
