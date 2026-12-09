@@ -1,3 +1,4 @@
+import CryptoKit
 import SwiftUI
 
 private struct DecisionReply:Decodable {let ok:Bool;let item:DecisionItem?;let error:String?}
@@ -73,7 +74,7 @@ struct DecisionWorkspace:View {
     @State private var showTable=false
     /// Documents already read, kept across date/ticker changes for this app run (key: entry id + session).
     @MainActor private static var cache:[String:DecisionItem]=[:]
-    private static func key(_ e:DeskEntry)->String {e.id+"|"+e.session}
+    nonisolated private static func key(_ e:DeskEntry)->String {e.id+"|"+e.session}
     /// Day's signals plus still-tracked episodes, highest Stage first once the summary is in.
     private var entries:[DeskEntry] {
         let latest=tracker?.session ?? events.map(\.session).max() ?? ""
@@ -263,6 +264,9 @@ struct DecisionWorkspace:View {
             tracker=await StageTrackerFile.load()
             let all=entries
             guard !all.isEmpty else {return}
+            // Read every document ahead (disk cache first, three at a time) while the summary runs,
+            // so switching tickers needs no wait.
+            async let ahead:Void=Self.prefetch(all,from:index)
             summarizing=true
             let result=await SignalSummaryJob.run(all)
             guard !Task.isCancelled else {return}
@@ -271,11 +275,7 @@ struct DecisionWorkspace:View {
             // Keep the open document when the order changes.
             // Start from the highest Stage unless the user already moved on; then keep their document.
             if index != 0,let previous,let i=entries.firstIndex(where:{$0.id==previous}) {index=i}
-            // Read the other documents ahead in the background so switching tickers needs no wait.
-            for e in entries where Self.cache[Self.key(e)]==nil {
-                guard !Task.isCancelled else {return}
-                if let loaded=await Self.fetch(e)?.item {Self.cache[Self.key(e)]=loaded}
-            }
+            await ahead
         }
     }
     private func metric(_ title:String,_ value:String)->some View {VStack(alignment:.leading,spacing:6){Text(title).font(.system(size:14,weight:.medium));Text(value).font(.system(size:20,weight:.bold))}.frame(maxWidth:.infinity,alignment:.leading)}
@@ -426,18 +426,66 @@ struct DecisionWorkspace:View {
         item=result?.item;error=result?.error ?? (result?.ok==true ? "":"분석 자료를 읽지 못했습니다.");loading=false
         if let loaded=item {Self.cache[Self.key(event)]=loaded;strategyIndex=bestStrategy(loaded)}
     }
-    /// Runs decision_data.py for one entry (a few seconds: full replay plus Stage v2).
+    /// Fills the memory cache for every entry, nearest to the open one first, three processes at a time.
+    @MainActor private static func prefetch(_ list:[DeskEntry],from start:Int) async {
+        let order=list.indices.sorted{abs($0-start)<abs($1-start)}.map{list[$0]}.filter{cache[key($0)]==nil}
+        await withTaskGroup(of:(String,DecisionItem?).self) {group in
+            var next=0
+            func add() {
+                guard next<order.count else {return}
+                let e=order[next];next+=1
+                let k=key(e);group.addTask {(k,await fetch(e)?.item)}
+            }
+            for _ in 0..<3 {add()}
+            for await (k,item) in group {
+                if let item,cache[k]==nil {cache[k]=item}
+                if Task.isCancelled {group.cancelAll();return}
+                add()
+            }
+        }
+    }
+    /// Runs decision_data.py for one entry (a few seconds: full replay plus Stage v2), or reads the
+    /// saved reply from disk. The disk key includes the ticker's and SPY's saved bars and this app
+    /// build, so new data or a new app version recomputes.
     private static func fetch(_ event:DeskEntry) async->DecisionReply? {
         let selected=event.ticker
         let eventID=event.eventID ?? ""  // tracked episodes: analysis at the latest session, no event link
         let session=event.session
         return await Task.detached(priority:.utility) {
-            let runtime=FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/PulseDesk/engine")
+            let fm=FileManager.default
+            let runtime=fm.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/PulseDesk/engine")
             guard let script=Bundle.main.url(forResource:"decision_data",withExtension:"py") else{return nil}
+            func stamp(_ url:URL)->String {
+                let a=try? fm.attributesOfItem(atPath:url.path)
+                return String(Int(((a?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0)*1000))+"-"+String((a?[.size] as? Int) ?? 0)
+            }
+            let history=runtime.appendingPathComponent("data/watchlist/history")
+            let id=[selected,eventID,session,stamp(history.appendingPathComponent(selected+".json")),
+                    stamp(history.appendingPathComponent("SPY.json")),stamp(script),stamp(Bundle.main.executableURL ?? script)].joined(separator:"|")
+            let name=SHA256.hash(data:Data(id.utf8)).map{String(format:"%02x",$0)}.joined()
+            let folder=fm.urls(for:.cachesDirectory,in:.userDomainMask)[0].appendingPathComponent("PulseDesk/decision")
+            let file=folder.appendingPathComponent(name+".json")
+            if let bytes=try? Data(contentsOf:file),let reply=try? JSONDecoder().decode(DecisionReply.self,from:bytes),reply.ok {return reply}
             let p=Process();p.executableURL=runtime.appendingPathComponent(".venv/bin/python");p.arguments=["-B",script.path,runtime.path,selected,eventID,session]
             let pipe=Pipe();p.standardOutput=pipe;p.standardError=FileHandle.nullDevice
-            do {try p.run();let bytes=pipe.fileHandleForReading.readDataToEndOfFile();p.waitUntilExit();return try JSONDecoder().decode(DecisionReply.self,from:bytes)} catch{return nil}
+            do {
+                try p.run();let bytes=pipe.fileHandleForReading.readDataToEndOfFile();p.waitUntilExit()
+                let reply=try JSONDecoder().decode(DecisionReply.self,from:bytes)
+                if reply.ok && reply.item != nil {
+                    try? fm.createDirectory(at:folder,withIntermediateDirectories:true)
+                    try? bytes.write(to:file,options:.atomic)
+                    pruneDiskCache(folder)
+                }
+                return reply
+            } catch {return nil}
         }.value
+    }
+    /// Keeps the disk cache small: files older than 14 days are removed.
+    nonisolated private static func pruneDiskCache(_ folder:URL) {
+        let fm=FileManager.default,limit=Date().addingTimeInterval(-14*86400)
+        for url in (try? fm.contentsOfDirectory(at:folder,includingPropertiesForKeys:[.contentModificationDateKey])) ?? [] {
+            if let d=try? url.resourceValues(forKeys:[.contentModificationDateKey]).contentModificationDate,d<limit {try? fm.removeItem(at:url)}
+        }
     }
     /// The most urgent strategy opens first: entry next (3·4) → watching (1·2) → holding (5) → ended.
     private func bestStrategy(_ x:DecisionItem)->Int {
