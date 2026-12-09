@@ -86,7 +86,6 @@ struct StrategyLabView:View {
                     }
                 }.padding(22).background(Desk.sheet).overlay(RoundedRectangle(cornerRadius:10).stroke(Desk.line)).clipShape(RoundedRectangle(cornerRadius:10))
                 if !model.error.isEmpty {Text(model.error).foregroundStyle(Desk.red).textSelection(.enabled)}
-                StageReportControls()
                 LazyVGrid(columns:[GridItem(.flexible()),GridItem(.flexible())],spacing:12) {
                     ForEach(candidates,id:\.0) {item in
                         HStack(alignment:.top,spacing:14){Text(item.0).font(.system(size:17,weight:.bold,design:.monospaced)).foregroundStyle(Desk.green).frame(width:34)

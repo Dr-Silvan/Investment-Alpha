@@ -6,6 +6,7 @@ private struct DecisionItem:Decodable {
     let chart:[DecisionBar];var clusters:DecisionClusters;var conflicts:[String]
     let indicators:[String:DecisionIndicator];let atr14:Double?;let atr200:Double?;let atr_ratio:Double?
     let freshness_note:String?
+    let stage_v2_stats:StageV2Ticker?;let stage_v2_error:String?
     let general_swings:[DecisionSwing]
     var source_strategy:DecisionStrategy
     let strategy_documents:[DecisionStrategyDocument]
@@ -34,7 +35,10 @@ let invalidation_price:Double?
 let frozen_source:DecisionStrategy?
 let history_status:String?
 let evidence:[String:DecisionStageEvidence]
-let transitions:[DecisionTransition]}
+let transitions:[DecisionTransition]
+// Stage v2 (edge_lab) fields; absent only when the v2 calculation failed.
+let version:String?;let focus:String?;let summary:String?;let principles:[String]?;let validation:String?
+let strategy:String?;let grade:String?;let score:Int?}
 private struct DecisionStageEvidence:Decodable {let session:String;let reason:String}
 private struct DecisionTransition:Decodable {let session:String;let reason:String}
 private struct DecisionCondition:Decodable {let status:String;let reason:String}
@@ -77,7 +81,8 @@ struct DecisionWorkspace:View {
                         HStack(alignment:.firstTextBaseline) {
                             Text(x.ticker).font(.system(size:34,weight:.bold))
                             Text(location(x.stage.lifecycle)).font(.headline).padding(8).background(Desk.yellow.opacity(0.12)).cornerRadius(8)
-                            StageInformationButtons(symbol:x.ticker,session:x.session,strategy:x.source_strategy.strategy_id,stage:x.stage.stage,configHash:x.config_hash,ruleset:x.performance_ruleset,company:companies.first{$0.ticker==x.ticker})
+                            StageInformationButtons(symbol:x.ticker,strategy:x.stage.strategy ?? x.source_strategy.name,stage:x.stage.stage,
+                                ticker:x.stage_v2_stats,company:companies.first{$0.ticker==x.ticker})
                                 .id(x.source_strategy.strategy_id+"|"+x.session+"|"+String(x.stage.stage))
                             Spacer();Text(x.session+" 마감").foregroundStyle(Desk.muted)
                         }
@@ -102,7 +107,7 @@ struct DecisionWorkspace:View {
                                         Image(systemName:"chevron.down").font(.caption)
                                     }
                                 }.menuStyle(.borderlessButton).fixedSize()
-                                Text("반전 관찰 · 보조 분석").font(.caption).foregroundStyle(Desk.muted)
+                                Text("Stage v2 · 연구용 규칙").font(.caption).foregroundStyle(Desk.muted)
                                 Text("Stage \(x.stage.stage) / 5").foregroundStyle(Desk.yellow)
                             }.frame(maxWidth:.infinity,alignment:.leading)
                         }
@@ -114,16 +119,25 @@ struct DecisionWorkspace:View {
                             }}}
                             Text(focus(x)).font(.title3).foregroundStyle(Desk.yellow)
                             Text(stageSummary(x)).fixedSize(horizontal:false,vertical:true)
+                            if let failure=base.stage_v2_error {Text(failure).font(.callout).foregroundStyle(Desk.red)}
                             DisclosureGroup("단계별 확인 근거") {
                                 VStack(alignment:.leading,spacing:8) {
-                                    Text("Stage 0 · "+x.source_strategy.name+"의 감지 결과를 확인합니다.")
-                                    Text(x.stage.contact_session.map{"Stage 1 · "+$0+" 기존 감지 이벤트로 관찰 시작"} ?? "Stage 1 · 연결된 감지 이벤트 없음")
-                                    ForEach(x.stage.current_conditions.keys.sorted(),id:\.self) {key in
-                                        if let evidence=x.stage.evidence[key] {Text("Stage "+key+" · "+evidence.session+" · "+evidence.reason)}
-                                        else {Text("Stage "+key+" · "+(x.stage.current_conditions[key]?.reason ?? ""))}
+                                    ForEach(0..<6,id:\.self) {step in
+                                        if let c=x.stage.current_conditions[String(step)] {
+                                            HStack(alignment:.firstTextBaseline,spacing:8) {
+                                                Image(systemName:c.status=="pass" ? "checkmark.circle.fill":c.status=="fail" ? "xmark.circle.fill":"circle")
+                                                    .foregroundStyle(c.status=="pass" ? Desk.green:c.status=="fail" ? Desk.red:Desk.line)
+                                                Text("Stage \(step) · "+c.reason).fixedSize(horizontal:false,vertical:true)
+                                            }
+                                        }
                                     }
-                                    ForEach(Array(x.stage.transitions.suffix(5).enumerated()),id:\.offset) {_,t in Text(t.session+" · "+t.reason).foregroundStyle(Desk.muted)}
-                                }.font(.callout)
+                                    if let principles=x.stage.principles {
+                                        Divider().padding(.vertical,4)
+                                        Text("Stage v2 원칙").font(.headline)
+                                        ForEach(principles,id:\.self) {Text($0).fixedSize(horizontal:false,vertical:true)}
+                                        if let validation=x.stage.validation {Text(validation).foregroundStyle(Desk.yellow).fixedSize(horizontal:false,vertical:true)}
+                                    }
+                                }.font(.callout).padding(.top,8)
                             }
                         }.padding(18).background(Desk.ink.opacity(0.055)).cornerRadius(12)
                         VStack(alignment:.leading,spacing:12) {
@@ -175,17 +189,13 @@ struct DecisionWorkspace:View {
                                 }
                             }
                         }
-                                Text("개별 조건 충족은 해당 Stage 도달과 다릅니다. 현재 단계는 위 진행 막대를 확인하세요.")
-                                ForEach(x.stage.current_conditions.keys.sorted(),id:\.self) {key in
-                                    if let c=x.stage.current_conditions[key] {Text("조건 \(key) · \(c.status=="pass" ? "충족":c.status=="unknown" ? "자료 미확인":"미충족") · \(c.reason)")}
-                                }
                                 ForEach(Array(x.clusters.items.enumerated()),id:\.offset) {_,g in
                                     Text("$\(number(g.low))–$\(number(g.high)) · 현재 종가와 원본 기준선 거리 \(number(g.distance_atr)) ATR14\n"+g.levels.flatMap{$0.sources.map{$0.source}}.joined(separator:" · "))
                                 }
                                 ForEach(x.indicators.keys.sorted(),id:\.self) {name in
                                     if let v=x.indicators[name] {Text("\(name) \(number(v.current)) · 3일 변화 \(number(v.windows["3"]?.delta)) · 5일 변화 \(number(v.windows["5"]?.delta))")}
                                 }
-                                Text("최고 단계 \(x.stage.peak_stage) · 현 단계 \(x.stage.stage_dwell_sessions)거래일\nATR14 \(number(x.atr14)) / ATR200 \(number(x.atr200)) · 비율 \(number(x.atr_ratio))\n과거 재구성 · 초기 연구 가설 · 기존 알림 조건 불변")
+                                Text("최고 단계 \(x.stage.peak_stage) · 현 단계 \(x.stage.stage_dwell_sessions)거래일 · 보조 점수 \(x.stage.score ?? 0)/5\nATR14 \(number(x.atr14)) / ATR200 \(number(x.atr200)) · 비율 \(number(x.atr_ratio))\n과거 재구성 · 초기 연구 가설 · 기존 알림 조건 불변")
                             }.padding(.top,14).frame(maxWidth:.infinity,alignment:.leading)
                         }
 
@@ -202,6 +212,7 @@ struct DecisionWorkspace:View {
     private func active(_ x:DecisionItem)->Bool {x.stage.lifecycle=="Active" || x.stage.lifecycle=="Touched"}
     private func focus(_ x:DecisionItem)->String {
         if stale(x) {return "먼저 최신 거래일 자료를 확인하세요"}
+        if let v2=x.stage.focus {return v2}
         if !active(x) {return "기존 전략의 새 감지 이벤트를 기다립니다"}
         if x.stage.stage==3 {return "이전 저점보다 높은 저점(HL)과 직전 고점 돌파를 확인"}
         if x.stage.stage>=4 {return "확인된 가격 구조와 진입 손익비를 확인"}
@@ -210,6 +221,7 @@ struct DecisionWorkspace:View {
         return "기존 전략의 감지 조건과 후속 가격 반응을 확인"
     }
     private func stageSummary(_ x:DecisionItem)->String {
+        if let v2=x.stage.summary {return v2}
         if x.stage.history_status=="latest_snapshot_only" {return "현재 거래일 결과만 연결됨 · 과거 관찰 이력 미연결"}
         if x.stage.lifecycle=="Expired" {return "보조 분석의 관찰 기간 만료 · 기존 전략 신호는 별도 보존"}
         return "현재 \(x.stage.stage)단계 · 최고 \(x.stage.peak_stage)단계 · 미검증·연구용 분석 규칙"
