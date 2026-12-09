@@ -354,7 +354,7 @@ def _badge(row):
 
 def _chart(view, row, active):
     """Bands (support / resistance clusters), a few lines and the scenario the app draws."""
-    levels, bands, zone, scenario = [], [], None, None
+    levels, bands, zone, scenario, entry_mark = [], [], None, None, None
     if row and active and row.get('stop') is not None:
         levels.append(dict(label='손절', price=row['stop'], kind='stop'))
         if row.get('trigger') is not None:
@@ -365,6 +365,7 @@ def _chart(view, row, active):
         if row.get('zone_low') is not None:
             zone = dict(low=row['zone_low'], high=row['zone_high'], label='지지 구간')
         if row['outcome'] == 'holding':
+            entry_mark = dict(session=row['entry_session'], price=row['entry'])
             scenario = dict(kind='holding', success='1차 목표 도달', failure='손절선 이탈',
                             stop=row['stop'], target=row['t1'], pivot=row['entry'])
         elif row.get('trigger') is not None:
@@ -373,7 +374,7 @@ def _chart(view, row, active):
         else:
             scenario = dict(kind='reaction', success='지지 성공 → 3단계', failure='지지 실패 · 손절',
                             stop=row['stop'], target=row['t1'], pivot=row.get('zone_high') or row['stop'])
-    return dict(levels=levels, zone=zone, bands=bands, scenario=scenario)
+    return dict(levels=levels, zone=zone, bands=bands, scenario=scenario, entry_mark=entry_mark)
 
 
 def app_document(view, strategy_id, close):
