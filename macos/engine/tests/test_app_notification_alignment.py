@@ -15,7 +15,7 @@ class AppRecommendationTests(unittest.TestCase):
             folder=root/'data/watchlist';folder.mkdir(parents=True);(folder/'latest_scan.json').write_text(json.dumps(report))
             (root/'laser_config.json').write_text(json.dumps({'enabled':True,'effective_after_session':'2026-10-22'}))
             connection=control_store.connection
-            with patch.object(control_cli,'ROOT',root),patch.object(control_store,'sync_watchlist'),patch.object(control_store,'connection',side_effect=lambda:connection(root)),patch.object(control_store,'notifications_enabled',return_value=True),patch.object(control_cli.subprocess,'run'):
+            with patch.object(control_cli,'ROOT',root),patch.object(control_store,'sync_watchlist'),patch.object(control_store,'connection',side_effect=lambda *_args,**_kwargs:connection(root)),patch.object(control_store,'notifications_enabled',return_value=True),patch.object(control_cli.subprocess,'run'):
                 result=control_cli.snapshot()
             self.assertEqual({e['id'] for e in result['events']},{k for k,_ in eligible(items)})
             statuses={r['symbol']:r['status'] for r in result['stocks']}
