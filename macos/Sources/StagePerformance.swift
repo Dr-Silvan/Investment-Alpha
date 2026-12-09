@@ -1,7 +1,31 @@
 import SwiftUI
 
 // Stage v2 per-stage outcome rates (edge_lab.stage_stats). Research display only.
-struct StageStatCell:Decodable {let n:Int;let win:Double?;let mean:Double?;let gain:Double?;let draw:Double?}
+struct StageStatCell:Decodable {
+    let n:Int;let win:Double?;let mean:Double?;let gain:Double?;let draw:Double?
+    /// Only on 'plan' cells: share of trades that reached T1 / the stop first (the rest ran 20 sessions).
+    let hit_t1:Double?;let hit_stop:Double?
+    /// Wilson 95% interval for the success rate.
+    var wilson:(Double,Double)? {
+        guard n>0,let p=win else {return nil}
+        let z=1.96,nn=Double(n),d=1+z*z/nn,c=(p+z*z/(2*nn))/d,h=z*((p*(1-p)/nn+z*z/(4*nn*nn)).squareRoot())/d
+        return (max(0,c-h),min(1,c+h))
+    }
+}
+/// One past episode of this ticker (edge_lab.stage_stats.ticker_cases).
+struct StageCasePlan:Decodable {let ret:Double;let how:String}
+struct StageCasePath:Decodable {let start:String;let signal:Int;let entry:Int?;let close:[Double]}
+struct StageCase:Decodable,Identifiable {
+    let strategy:String;let session:String;let stage:Int;let outcome:String
+    let stop:Double?;let t1:Double?;let entry_stage:Int?;let entry_session:String?;let entry:Double?
+    let plan:StageCasePlan?;let hold20:Double?;let path:StageCasePath
+    var id:String {strategy+session}
+    var reached:String {
+        if outcome=="watching" || outcome=="holding" {return "진행 중"}
+        if entry_stage==4 {return "Stage 4 진입"}
+        return "Stage \(min(max(stage,1)+1,4))에서 탈락"
+    }
+}
 /// strategy → stage "0"…"5" → holding days "2"/"10"/"20" (stage 5: "rule")
 typealias StageStatTable=[String:[String:[String:StageStatCell]]]
 /// Same results split by the analysis gauge on the decision day:
@@ -9,7 +33,7 @@ typealias StageStatTable=[String:[String:[String:StageStatCell]]]
 typealias StageGaugeTable=[String:[String:[String:[String:StageStatCell]]]]
 /// The gauge now: votes per indicator (1 buy, 0 neutral, −1 sell) and its matching keys, finest first.
 struct StageGaugeNow:Decodable {let votes:[String:Int];let keys:[String]}
-struct StageV2Ticker:Decodable {let start:String;let end:String;let stats:StageStatTable;let by_gauge:StageGaugeTable?;let gauge:StageGaugeNow?}
+struct StageV2Ticker:Decodable {let start:String;let end:String;let stats:StageStatTable;let by_gauge:StageGaugeTable?;let gauge:StageGaugeNow?;let cases:[StageCase]?}
 struct StageV2Universe:Decodable {let universe:String;let tickers:Int;let start:String;let end:String;let stats:StageStatTable;let by_gauge:StageGaugeTable?}
 enum StageV2Bundle {
     static let universe:StageV2Universe? = {
@@ -48,6 +72,7 @@ private struct StagePerformancePanel:View {
     @State private var stage:Int
     @State private var days=20
     @State private var withGauge=false
+    @State private var withPlan=false
     init(symbol:String,strategy:String,current:Int,ticker:StageV2Ticker?) {
         self.symbol=symbol;self.strategy=strategy;self.current=current;self.ticker=ticker;_stage=State(initialValue:current)
     }
@@ -59,15 +84,18 @@ private struct StagePerformancePanel:View {
         "반응 봉이 확인된 뒤 다음 날 시가로 샀을 때",
         "반응 봉 고가 돌파로 실제 진입한 가격에서",
         "진입 후 손절선 또는 20거래일 보유로 청산한 결과"]
-    func cell(_ table:StageStatTable?,_ s:Int)->StageStatCell? {table?[strategy]?[String(s)]?[s==5 ? "rule":String(days)]}
+    /// 선착순 결과 applies to stages 2–4 (the plan's stop and T1 exist there).
+    var planOn:Bool {withPlan && (2...4).contains(stage)}
+    func horizon(_ s:Int)->String {s==5 ? "rule":(planOn && s==stage ? "plan":String(days))}
+    func cell(_ table:StageStatTable?,_ s:Int)->StageStatCell? {table?[strategy]?[String(s)]?[horizon(s)]}
     func pct(_ x:Double?,signed:Bool=false)->String {x.map{String(format:signed ? "%+.2f%%":"%.1f%%",$0*100)} ?? "—"}
     func metric(_ title:String,_ value:String,_ color:Color=Desk.ink)->some View {
         VStack(alignment:.leading,spacing:4) {Text(title).font(.caption);Text(value).font(.system(size:20,weight:.bold)).foregroundStyle(color)}.frame(maxWidth:.infinity,alignment:.leading)
     }
     /// Finest matching key with at least minN cases; otherwise the largest coarser match (shown as 표본 적음).
-    func gaugeCell(_ g:StageGaugeTable?,_ s:Int,_ minN:Int)->(cell:StageStatCell,key:String)? {
+    func gaugeCell(_ g:StageGaugeTable?,_ s:Int,_ minN:Int,key:String?=nil)->(cell:StageStatCell,key:String)? {
         guard let keys=ticker?.gauge?.keys else {return nil}
-        let cells=g?[s==0 ? "*":strategy]?[String(s)]?[s==5 ? "rule":String(days)] ?? [:]
+        let cells=g?[s==0 ? "*":strategy]?[String(s)]?[key ?? horizon(s)] ?? [:]
         var best:(cell:StageStatCell,key:String)?
         for k in keys {
             guard let c=cells[k] else {continue}
@@ -90,7 +118,8 @@ private struct StagePerformancePanel:View {
         let plain=cell(table,stage)
         let matched=withGauge ? gaugeCell(gauge,stage,minN):nil
         let c=withGauge ? matched?.cell:plain
-        let base=stage==0 || stage==5 ? nil:(withGauge ? gaugeCell(gauge,0,minN)?.cell:cell(table,0))
+        let base=stage==0 || stage==5 || planOn ? nil:(withGauge ? gaugeCell(gauge,0,minN)?.cell:cell(table,0))
+        let noStop=planOn ? (withGauge ? gaugeCell(gauge,stage,minN,key:"20")?.cell:table?[strategy]?[String(stage)]?["20"]):nil
         return VStack(alignment:.leading,spacing:12) {
             HStack {Text(title).font(.headline);Spacer();Text("\(c?.n ?? 0)건").font(.caption)}
             Text(period).font(.caption)
@@ -106,11 +135,21 @@ private struct StagePerformancePanel:View {
                 }
             }
             HStack {metric("성공률",pct(c?.win));metric("평균 수익률",pct(c?.mean,signed:true),(c?.mean ?? 0)>=0 ? Desk.green:Desk.red)}
+            if planOn,let c,c.n>0 {
+                FirstTouchBar(target:c.hit_t1 ?? 0,stop:c.hit_stop ?? 0)
+                if let p=noStop,let w=p.win,let win=c.win,let m=p.mean,let pm=c.mean {
+                    Text("손절 없이 20일 보유 \(pct(w)) · \(pct(m,signed:true)) → 계획대로 \(pct(win)) · \(pct(pm,signed:true))")
+                        .font(.callout).foregroundStyle(pm>=m ? Desk.green:Desk.red)
+                }
+            }
             if (c?.n ?? 0)==0 && !withGauge {
                 Label(stage==current && stage>0 ? "과거엔 이 단계까지 간 적 없음 · 지금 회차가 처음":"이 기간에 이 단계까지 간 사례 없음",systemImage:"info.circle")
                     .font(.callout).foregroundStyle(Desk.yellow)
             }
-            else if (c?.n ?? 0)<30 {Label("표본 적음 · 30건 미만",systemImage:"info.circle").font(.caption).foregroundStyle(Desk.yellow)}
+            else if let c,c.n<100,let w=c.wilson {
+                Label("\(c.n<30 ? "표본 적음 · ":"")성공률 95% 범위 \(pct(w.0)) ~ \(pct(w.1))",systemImage:"info.circle")
+                    .font(.callout).foregroundStyle(c.n<30 ? Desk.yellow:Desk.ink)
+            }
             if let base,let w=base.win,let win=c?.win {
                 Text("모든 거래일 기준선 성공률 \(pct(w)) 대비 \(String(format:"%+.1f",(win-w)*100))%p").font(.caption)
                     .foregroundStyle(win>=w ? Desk.green:Desk.red)
@@ -135,7 +174,10 @@ private struct StagePerformancePanel:View {
                 else {Button("현재 단계로") {stage=current}.buttonStyle(.borderless).font(.caption)}
             }
             Text(Self.meaning[stage]).font(.callout)
-            if stage<5 {Picker("보유 기간",selection:$days) {ForEach([2,10,20],id:\.self){Text("\($0)거래일").tag($0)}}.pickerStyle(.segmented)}
+            if stage<5 && !planOn {Picker("보유 기간",selection:$days) {ForEach([2,10,20],id:\.self){Text("\($0)거래일").tag($0)}}.pickerStyle(.segmented)}
+            Toggle(isOn:$withPlan) {Text("선착순 결과 · 손절·1차 목표·20일 중 먼저 닿은 것으로 청산").font(.callout.weight(.semibold))}
+                .toggleStyle(.checkbox)
+            if withPlan && !planOn {Text("선착순 결과는 손절·목표가 정해지는 Stage 2~4에서만 볼 수 있습니다.").font(.callout).foregroundStyle(Desk.yellow)}
             if let g=ticker?.gauge {
                 Toggle(isOn:$withGauge) {
                     let buy=g.votes.values.filter{$0==1}.count,sell=g.votes.values.filter{$0 == -1}.count
@@ -149,8 +191,98 @@ private struct StagePerformancePanel:View {
             else {Text("S&P 500 집계 파일을 찾지 못했습니다.").foregroundStyle(Desk.yellow)}
             if let t=ticker {card("이 종목 · \(symbol)","\(t.start) ~ \(t.end) · 분석 기준일까지 저장 일봉",t.stats,t.by_gauge,minN:10)}
             else {Text("이 종목의 단계별 성과를 계산하지 못했습니다.").foregroundStyle(Desk.yellow)}
+            if let cases=ticker?.cases?.filter({$0.strategy==strategy}),!cases.isEmpty {StageCaseList(cases:cases)}
             Text("성공률은 매수·매도 각 0.1% 비용을 뺀 수익이 0보다 큰 비율입니다. 같은 종목의 반복 신호가 겹쳐 있어 검증 결과가 아니라 과거 기술 통계이며, S&P 500 · S&P 400 최종 판정에서 검증을 통과한 전략은 없습니다.")
                 .font(.caption).fixedSize(horizontal:false,vertical:true)
         }.padding(16)
+    }
+}
+
+/// Target-first / stop-first / 20-day share of the plan trades.
+private struct FirstTouchBar:View {
+    let target:Double;let stop:Double
+    var body:some View {
+        let time=max(0,1-target-stop)
+        VStack(alignment:.leading,spacing:6) {
+            GeometryReader {g in
+                HStack(spacing:2) {
+                    Rectangle().fill(Desk.green).frame(width:g.size.width*target)
+                    Rectangle().fill(Desk.red).frame(width:g.size.width*stop)
+                    Rectangle().fill(Desk.muted.opacity(0.5))
+                }.clipShape(RoundedRectangle(cornerRadius:4))
+            }.frame(height:12)
+            HStack(spacing:12) {
+                Label(String(format:"목표 먼저 %.0f%%",target*100),systemImage:"arrow.up.circle.fill").foregroundStyle(Desk.green)
+                Label(String(format:"손절 먼저 %.0f%%",stop*100),systemImage:"arrow.down.circle.fill").foregroundStyle(Desk.red)
+                Label(String(format:"20일 만료 %.0f%%",time*100),systemImage:"clock").foregroundStyle(Desk.ink)
+            }.font(.callout.weight(.medium))
+        }
+    }
+}
+
+/// This ticker's past episodes for the strategy; tap a row to open its mini chart.
+private struct StageCaseList:View {
+    let cases:[StageCase]
+    @State private var open:String?
+    func pct(_ x:Double)->String {String(format:"%+.1f%%",x*100)}
+    func result(_ c:StageCase)->(String,Color) {
+        if let p=c.plan {
+            let how=["target":"목표 도달","stop":"손절","time":"20일 만료"][p.how] ?? p.how
+            return ("\(how) \(pct(p.ret))",p.ret>=0 ? Desk.green:Desk.red)
+        }
+        if let h=c.hold20 {return ("진입 없음 · 20일 보유 시 \(pct(h))",Desk.ink)}
+        return ("진행 중",Desk.yellow)
+    }
+    var body:some View {
+        VStack(alignment:.leading,spacing:8) {
+            Text("이 종목 과거 사례 · 최근 \(cases.count)건").font(.headline)
+            ForEach(cases) {c in
+                let r=result(c)
+                VStack(alignment:.leading,spacing:6) {
+                    Button {open = open==c.id ? nil:c.id} label:{
+                        HStack {
+                            Text(c.session).monospacedDigit()
+                            Text(c.reached).foregroundStyle(c.entry_stage==4 ? Desk.green:Desk.ink)
+                            Spacer()
+                            Text(r.0).foregroundStyle(r.1).monospacedDigit()
+                            Image(systemName:open==c.id ? "chevron.up":"chevron.down").font(.caption)
+                        }.font(.callout).contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                    if open==c.id {StageCaseChart(c:c).frame(height:120)}
+                }.padding(.vertical,4)
+                Divider()
+            }
+        }.padding(16).frame(maxWidth:.infinity,alignment:.leading).background(Desk.sheet.opacity(0.75),in:RoundedRectangle(cornerRadius:12)).overlay(RoundedRectangle(cornerRadius:12).stroke(Desk.line.opacity(0.6)))
+    }
+}
+
+/// Closes around the signal, with the signal/entry marks and the plan's stop and T1.
+private struct StageCaseChart:View {
+    let c:StageCase
+    var body:some View {
+        Canvas {ctx,size in
+            let xs=c.path.close
+            guard xs.count>1 else {return}
+            let levels=xs+[c.stop,c.t1].compactMap{$0}
+            let lo=levels.min()!,hi=levels.max()!,span=max(hi-lo,1e-9)
+            let w=size.width-44
+            func x(_ i:Int)->CGFloat {CGFloat(i)/CGFloat(xs.count-1)*w}
+            func y(_ v:Double)->CGFloat {size.height-6-CGFloat((v-lo)/span)*(size.height-12)}
+            let lines:[(Double?,Color,String)]=[(c.stop,Desk.red,"손절"),(c.t1,Desk.green,"목표")]
+            for (v,color,name) in lines {
+                guard let v else {continue}
+                var p=Path();p.move(to:CGPoint(x:0,y:y(v)));p.addLine(to:CGPoint(x:w,y:y(v)))
+                ctx.stroke(p,with:.color(color.opacity(0.7)),lineWidth:1)
+                ctx.draw(Text(name).font(.caption2).foregroundColor(color),at:CGPoint(x:w+22,y:y(v)))
+            }
+            var line=Path()
+            for (i,v) in xs.enumerated() {i==0 ? line.move(to:CGPoint(x:x(i),y:y(v))):line.addLine(to:CGPoint(x:x(i),y:y(v)))}
+            ctx.stroke(line,with:.color(Desk.ink),lineWidth:1.5)
+            var marks:[(Int,Color)]=[(c.path.signal,Desk.yellow)]
+            if let e=c.path.entry {marks.append((e,Desk.green))}
+            for (i,color) in marks where i<xs.count {
+                ctx.fill(Path(ellipseIn:CGRect(x:x(i)-4,y:y(xs[i])-4,width:8,height:8)),with:.color(color))
+            }
+        }
     }
 }

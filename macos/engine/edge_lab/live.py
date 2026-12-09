@@ -263,13 +263,14 @@ def stage_view(bars, market_path=None, with_stats=False):
                 principles=PRINCIPLES, validation=VALIDATION, version=RULES['version'],
                 divergences=recent_divergences(data))
     if with_stats:
-        from .stage_stats import finish, finish_gauge, ticker_stats
+        from .stage_stats import finish, finish_gauge, ticker_cases, ticker_stats
         from .gauge import Gauge, keys_of
         total = ticker_stats(data, signals, 200, gauge='events')
         votes = Gauge(data).votes(last)
         view['stats'] = dict(start=data.dates[200], end=data.dates[-1], stats=finish(total),
                              by_gauge=finish_gauge(total),
-                             gauge=dict(votes=votes, keys=list(keys_of(votes))))
+                             gauge=dict(votes=votes, keys=list(keys_of(votes))),
+                             cases=ticker_cases(data, signals))
     return view
 
 
