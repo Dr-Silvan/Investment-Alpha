@@ -6,6 +6,16 @@ import json, re, sys
 from pathlib import Path
 runtime = Path(sys.argv[1])
 sys.path.insert(0, str(runtime)); sys.path.insert(0, str(Path(__file__).parent / 'DecisionSupport'))
+HOLD_DAYS = 20
+
+
+def priority(stage):
+    """Lower is more urgent: entry next (3·4) → watching (1·2) → holding (5) → ended or waiting."""
+    if stage['lifecycle'] != 'Active':
+        return 3
+    return 0 if stage['stage'] in (3, 4) else 1 if stage['stage'] in (1, 2) else 2
+
+
 FAMILY = {'momentum': '모멘텀', 'money_flow': '자금 흐름', 'trend': '추세', 'pattern': '패턴', 'divergence': '다이버전스'}
 
 
@@ -34,8 +44,11 @@ def main():
                     docs.append((stage, plan))
                 cache[key] = (view, docs)
             view, docs = cache[key]
-            stage, plan = max(docs, key=lambda d: (d[0]['lifecycle'] == 'Active', d[0]['stage'], d[0]['peak_stage']))
+            stage, plan = min(docs, key=lambda d: (priority(d[0]), -d[0]['stage'], -d[0]['peak_stage']))
             name = stage['strategy']
+            live = next((r for r in view.get('items', []) if r['strategy'] == name and r['outcome'] == 'holding'), None)
+            holding = dict(held=live['days_held'], hold_days=HOLD_DAYS, unrealized=live.get('unrealized'),
+                           stop=live.get('stop')) if live and stage['stage'] == 5 else None
             cell = universe.get(name, {}).get(str(stage['stage']), {}).get('rule' if stage['stage'] == 5 else '20', {})
             expected = risk = None
             if plan['status'] == 'valid' and plan['entry']:
@@ -47,7 +60,7 @@ def main():
                              peak=stage['peak_stage'], badge=stage['badge'], active=stage['lifecycle'] == 'Active',
                              expected=expected, risk=risk, rr=plan.get('rr'), own_win=own.get('win'), own_mean=own.get('mean'), own_n=own.get('n', 0), win=cell.get('win'), mean=cell.get('mean'), n=cell.get('n', 0),
                              score=view.get('score', 0), families=[FAMILY.get(f, f) for f in view.get('families', [])],
-                             grade=view.get('grade')))
+                             grade=view.get('grade'), priority=priority(stage), holding=holding))
         except Exception as err:
             rows.append(dict(id=e['id'], ticker=ticker, session=session, error=f'{type(err).__name__}: {err}'))
     print(json.dumps(dict(ok=True, rows=rows), ensure_ascii=False, allow_nan=False))

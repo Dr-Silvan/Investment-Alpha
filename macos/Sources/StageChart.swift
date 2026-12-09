@@ -229,6 +229,18 @@ struct SignalSummaryRow:Decodable,Identifiable {
     let expected:Double?;let risk:Double?;let rr:Double?;let win:Double?;let mean:Double?;let n:Int?
     let own_win:Double?;let own_mean:Double?;let own_n:Int?
     let score:Int?;let families:[String]?;let grade:String?;let error:String?
+    let priority:Int?;let holding:StageHolding?
+    /// 0 진입 직전(Stage 3·4) · 1 관찰 중(1·2) · 2 보유 관리(5) · 3 관찰 종료·대기
+    var group:Int {priority ?? (active != true ? 3:[3,4].contains(stage ?? 0) ? 0:(stage ?? 0)==5 ? 2:1)}
+}
+struct StageHolding:Decodable {let held:Int;let hold_days:Int;let unrealized:Double?;let stop:Double?}
+enum StageGroup {
+    static let titles=["진입 직전 · Stage 3·4","관찰 중 · Stage 1·2","보유 관리 · Stage 5","관찰 종료 · 대기"]
+    /// Most urgent first, then higher Stage inside a group.
+    static func before(_ a:SignalSummaryRow?,_ b:SignalSummaryRow?)->Bool? {
+        let ka=(a?.group ?? 4,-(a?.stage ?? -1)),kb=(b?.group ?? 4,-(b?.stage ?? -1))
+        return ka==kb ? nil:ka<kb
+    }
 }
 struct SignalSummaryReply:Decodable {let ok:Bool;let rows:[SignalSummaryRow];let error:String?}
 /// One row of the analysis list: a detected signal, or a Stage v2 episode still tracked today.
@@ -291,10 +303,10 @@ struct SignalSummaryTable:View {
             .help(companies.first(where:{$0.ticker==ticker})?.profile.sector ?? "")
     }
     func copy() {
-        let head=["종목","구분","섹터","전략","Stage","상태","목표까지","손절까지","손익비","성공률 S&P500","평균 S&P500","성공률 종목","평균 종목","보조지표"]
+        let head=["종목","구분","묶음","섹터","전략","Stage","상태","목표까지","손절까지","손익비","성공률 S&P500","평균 S&P500","성공률 종목","평균 종목","보조지표"]
         let rows=events.map {e->[String] in
             let r=summary[e.id]
-            return [e.ticker,e.isNew ? "NEW":e.tracked ? "추적":"",sector(e.ticker),(r?.stage ?? 0)>0 ? (r?.strategy ?? ""):"",
+            return [e.ticker,e.isNew ? "NEW":e.tracked ? "추적":"",StageGroup.titles[min(r?.group ?? 3,3)],sector(e.ticker),(r?.stage ?? 0)>0 ? (r?.strategy ?? ""):"",
                     "\(r?.stage ?? 0)",r?.badge ?? "",pct(r?.expected,signed:true),pct(r?.risk,signed:true),r?.rr.map{String(format:"1:%.1f",$0)} ?? "",
                     pct(r?.win),pct(r?.mean,signed:true),(r?.own_n ?? 0)>0 ? pct(r?.own_win):"",(r?.own_n ?? 0)>0 ? pct(r?.own_mean,signed:true):"",
                     "\(r?.score ?? 0)/5 "+(r?.families ?? []).joined(separator:",")]
@@ -340,7 +352,11 @@ struct SignalSummaryTable:View {
                         .foregroundStyle((r?.active ?? false) ? Desk.yellow:Desk.ink).lineLimit(1)
                 }.frame(width:170,alignment:.leading)
                 VStack(alignment:.leading,spacing:3) {
-                    if r?.expected != nil {
+                    if let h=r?.holding {
+                        Text("보유 \(h.held)/\(h.hold_days)거래일").font(.system(size:15,weight:.bold))
+                        Text("평가 "+pct(h.unrealized,signed:true)+" · 손절 "+(h.stop.map{String(format:"$%.2f",$0)} ?? "—")).font(.system(size:13,weight:.semibold))
+                            .foregroundStyle((h.unrealized ?? 0)>=0 ? Desk.green:Desk.red)
+                    } else if r?.expected != nil {
                         HStack(spacing:8) {
                             Text("▲ "+pct(r?.expected,signed:true)).foregroundStyle(Desk.green)
                             Text("▼ "+pct(r?.risk,signed:true)).foregroundStyle(Desk.red)
@@ -378,10 +394,13 @@ struct SignalSummaryTable:View {
             ScrollView {
                 LazyVStack(alignment:.leading,spacing:0) {
                     let all=Array(events.enumerated())
-                    let live=all.filter{summary[$0.element.id]?.active==true}
-                    let rest=all.filter{summary[$0.element.id]?.active != true}
-                    if !live.isEmpty {section("Stage 진행 중 · \(live.count)",Desk.yellow);ForEach(live,id:\.element.id) {i,e in row(i,e)}}
-                    if !rest.isEmpty {section("관찰 종료 · 대기 · \(rest.count)",Desk.ink);ForEach(rest,id:\.element.id) {i,e in row(i,e)}}
+                    ForEach(0..<4,id:\.self) {g in
+                        let part=all.filter{(summary[$0.element.id]?.group ?? 3)==g}
+                        if !part.isEmpty {
+                            section(StageGroup.titles[g]+" · \(part.count)",g==0 ? Desk.yellow:g==1 ? Desk.green:Desk.ink)
+                            ForEach(part,id:\.element.id) {i,e in row(i,e)}
+                        }
+                    }
                 }
             }.background(Desk.sheet).clipShape(RoundedRectangle(cornerRadius:10)).overlay(RoundedRectangle(cornerRadius:10).stroke(Desk.line))
             HStack(spacing:16) {
