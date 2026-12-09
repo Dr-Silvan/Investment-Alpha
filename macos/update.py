@@ -13,6 +13,14 @@ def validate():
         if relative.is_absolute() or '..' in relative.parts:raise ValueError('Invalid package path')
         if sha(PACKAGE/relative)!=value:raise ValueError('Package checksum failed: '+name)
     subprocess.run(['codesign','--verify','--deep','--strict',str(PACKAGE/APP.name)],check=True)
+KEEP_BACKUPS=3
+def prune_backups(folder,keep=KEEP_BACKUPS):
+    """Keep only the newest `keep` update backups (folder names are UTC timestamps)."""
+    folder=Path(folder)
+    if not folder.is_dir():return 0
+    backups=sorted((p for p in folder.iterdir() if p.is_dir() and not p.is_symlink() and p.name[:8].isdigit()),key=lambda p:p.name,reverse=True)
+    for old in backups[keep:]:shutil.rmtree(old)
+    return len(backups[keep:])
 def main():
     validate()
     if '--check' in sys.argv:print('Package checksums and signature: OK');return
@@ -64,7 +72,8 @@ def main():
         finally:
             if stage.exists():shutil.rmtree(stage)
         if old.exists():shutil.rmtree(old)
-    print('업데이트 완료 · 백업: '+str(backup))
+    removed=prune_backups(BASE/'update-backups')
+    print('업데이트 완료 · 백업: '+str(backup)+(f' · 오래된 백업 {removed}개 정리' if removed else ''))
 if __name__=='__main__':
     try:main()
     except Exception as e:print('업데이트 중단: '+str(e),file=sys.stderr);sys.exit(1)
