@@ -5,7 +5,7 @@ not representations of what the app actually observed at that time.
 """
 from dataclasses import asdict
 from engine import calculate
-from supplemental import series
+from supplemental import series, divergence
 from discount_signals import atr_series
 from .core import Config, changes, swings, finite
 from signals import evaluate as legacy_evaluate
@@ -55,6 +55,7 @@ def replay(ticker,bars,sessions,metadata,config=Config(),recorded_events=None):
                     if any(bars[k].volume<=0 for k in range(max(0,j-20),j+1)) or any(bars[k].low>bars[k-1].high or bars[k].high<bars[k-1].low for k in range(max(1,j-20),j+1)):
                         window[j]=None
             facts[name]=changes(window)
+        divs=recent_divergences(bars,values,i) if i>=len(bars)-60 else []
         documents=[]
         for source in sources:
             sid=source['strategy_id']
@@ -75,7 +76,7 @@ def replay(ticker,bars,sessions,metadata,config=Config(),recorded_events=None):
         selected=documents[0]
         output.append(dict(ticker=ticker,session=b.date,config_version=config.version,config_hash=config.fingerprint,
             origin=selected['source_strategy']['origin'],**selected,strategy_documents=documents,
-            indicators=facts,general_swings=available[-12:],
+            indicators=facts,divergences=divs,general_swings=available[-12:],
             coverage={'swing':'reconstructed','discount':'reconstructed','laser':'source_output_required','harmonics':'source_output_required'},
             atr14=values['ATR'][i],atr200=atr200[i],atr_ratio=values['ATR'][i]/atr200[i] if atr200[i] else None,
             data_confidence={'status':'partial','source':metadata,'note':'과거 재구성 · 원본 감지 기록과 미대조'},
@@ -103,3 +104,26 @@ def attach_latest_outputs(item, bars, *, laser=None, harmonic=None, config=Confi
             plan=trade,conflicts=[]))
         item['coverage'][source['strategy_id']]='latest_snapshot_only'
     return item
+
+
+DIVERGENCE_INDICATORS=('RSI','Stochastic','MACD','CMF','OBV')
+
+
+def recent_divergences(bars,values,i,lookback=90):
+    """Divergences confirmed within the last ten sessions up to i (supplemental.divergence rules:
+    strict 3/3 pivots, 5..60 bars apart, expires after ten bars, breach invalidates).
+    CMF bars whose 21-bar window holds a price gap or zero volume, and OBV bars with zero volume
+    in their window, are left out (same hold policy as the live indicators)."""
+    start=max(0,i-lookback);window=bars[start:i+1];out=[]
+    for name in DIVERGENCE_INDICATORS:
+        vals=list(values[name][start:i+1])
+        if name in ('CMF','OBV'):
+            for j in range(len(vals)):
+                g=start+j
+                held=any(bars[k].volume<=0 for k in range(max(0,g-20),g+1))
+                if name=='CMF' and not held:
+                    held=any(bars[k].low>bars[k-1].high or bars[k].high<bars[k-1].low for k in range(max(1,g-20),g+1))
+                if held:vals[j]=None
+        for d in divergence(window,vals):
+            out.append(dict(indicator=name,vote=d['vote'],first=d['first'],second=d['second'],confirmed=d['confirmed']))
+    return out

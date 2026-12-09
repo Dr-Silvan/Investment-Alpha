@@ -4,7 +4,7 @@ private struct DecisionReply:Decodable {let ok:Bool;let item:DecisionItem?;let e
 private struct DecisionItem:Decodable {
     let ticker:String;let session:String;let config_hash:String;let performance_ruleset:String;var stage:DecisionStage;var plan:DecisionPlan
     let chart:[DecisionBar];var clusters:DecisionClusters;var conflicts:[String]
-    let indicators:[String:DecisionIndicator];let atr14:Double?;let atr200:Double?;let atr_ratio:Double?
+    let indicators:[String:DecisionIndicator];let divergences:[DecisionDivergence]?;let atr14:Double?;let atr200:Double?;let atr_ratio:Double?
     let freshness_note:String?
     let stage_v2_stats:StageV2Ticker?;let stage_v2_error:String?
     let general_swings:[DecisionSwing]
@@ -49,6 +49,7 @@ private struct DecisionClusters:Decodable {let status:String;let items:[Decision
 private struct DecisionCluster:Decodable {let low:Double;let high:Double;let distance_atr:Double;let levels:[DecisionLevel];let primary_price:Double;let primary:DecisionPrimary}
 private struct DecisionLevel:Decodable {let price:Double;let sources:[DecisionSource]}
 private struct DecisionSource:Decodable {let source:String}
+private struct DecisionDivergence:Decodable {let indicator:String;let vote:String;let first:String;let second:String;let confirmed:String}
 private struct DecisionIndicator:Decodable {let current:Double?;let windows:[String:DecisionChange]}
 private struct DecisionChange:Decodable {let status:String;let delta:Double?;let slope_per_session:Double?}
 
@@ -317,6 +318,17 @@ struct DecisionWorkspace:View {
         } else if let o=now("OBV"),let e=now("OBV_ema"),let slope=change("OBV_ema") {
             let side=o>e && slope>0 ? 1:o<e && slope<0 ? -1:0
             v.append(GaugeVote(name:"자금 흐름 OBV",detail:(o>=e ? "20일 평균 위":"20일 평균 아래")+" · 평균 "+(slope>0 ? "상승":slope<0 ? "하락":"보합"),side:side))
+        }
+        // Divergence: price makes a lower low (higher high) while the indicator does not; confirmed
+        // three sessions after the second pivot and valid for ten sessions.
+        if let divs=x.divergences {
+            let buy=divs.filter{$0.vote=="buy"},sell=divs.filter{$0.vote=="sell"}
+            func names(_ a:[DecisionDivergence])->String {Array(NSOrderedSet(array:a.map(\.indicator))).compactMap{$0 as? String}.joined(separator:"·")}
+            func day(_ a:[DecisionDivergence])->String {String((a.map(\.confirmed).max() ?? "").dropFirst(5)).replacingOccurrences(of:"-",with:"/")}
+            let detail:String=buy.isEmpty && sell.isEmpty ? "최근 10거래일 확정 없음":
+                !buy.isEmpty && !sell.isEmpty ? "상승 "+names(buy)+" · 하락 "+names(sell)+" (상충)":
+                !buy.isEmpty ? names(buy)+" 상승 다이버전스 · "+day(buy)+" 확정":names(sell)+" 하락 다이버전스 · "+day(sell)+" 확정"
+            v.append(GaugeVote(name:"다이버전스",detail:detail,side:!buy.isEmpty && sell.isEmpty ? 1:!sell.isEmpty && buy.isEmpty ? -1:0))
         }
         if let l=latestLow(x),let label=l.label {
             v.append(GaugeVote(name:"가격 구조",detail:label=="HL" ? "저점 높아짐":label=="LL" ? "저점 낮아짐":"저점 확인 중",side:label=="HL" ? 1:label=="LL" ? -1:0))
