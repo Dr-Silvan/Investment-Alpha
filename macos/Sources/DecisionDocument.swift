@@ -105,7 +105,11 @@ struct DecisionWorkspace:View {
                 Button("다음") {index=min(entries.count-1,index+1)}.disabled(index>=entries.count-1 || loading)
             }
             .sheet(isPresented:$showTable) {
-                SignalSummaryTable(events:entries,summary:summary,companies:companies,loading:summarizing) {i in index=i}
+                // 요약표 is a one-day snapshot: the selected day, or the latest session in "전체 날짜".
+                // Ended episodes from earlier days drop out; tracked ones are listed on the latest session only.
+                let all=entries,day=selectedDate ?? all.map(\.session).max() ?? ""
+                let today=all.enumerated().filter{$0.element.session==day}
+                SignalSummaryTable(events:today.map(\.element),summary:summary,companies:companies,loading:summarizing) {i in index=today[i].offset}
             }
             if loading {ProgressView("\(symbol) 저장 일봉 재현 중…").frame(maxWidth:.infinity,maxHeight:.infinity)}
             else if !error.isEmpty {Text(error).foregroundStyle(Desk.red).frame(maxWidth:.infinity,maxHeight:.infinity)}
