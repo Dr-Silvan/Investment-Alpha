@@ -98,6 +98,14 @@ struct StageChartView:View {
         for i in order.reversed() {out[i]=min(out[i],limit);limit=out[i]-gap}
         return out
     }
+    /// Grid step: 1, 2, 2.5 or 5 × 10^k, the first at or above `raw`.
+    static func niceStep(_ raw:Double)->Double {
+        guard raw>0,raw.isFinite else {return 1}
+        let k=pow(10,floor(log10(raw)))
+        for m in [1,2,2.5,5,10] where m*k>=raw {return m*k}
+        return 10*k
+    }
+    static func axisMoney(_ v:Double,_ step:Double)->String {step<1 ? String(format:"$%.2f",v):step.truncatingRemainder(dividingBy:1)==0 ? String(format:"$%.0f",v):String(format:"$%.1f",v)}
     /// Text on a paper-coloured pill so it stays readable over lines and bands.
     static func tag(_ ctx:GraphicsContext,_ text:Text,_ at:CGPoint,_ anchor:UnitPoint,_ tint:Color) {
         let r=ctx.resolve(text),size=r.measure(in:CGSize(width:400,height:40))
@@ -111,9 +119,27 @@ struct StageChartView:View {
     var canvas:some View {
         Canvas(rendersAsynchronously:true) {ctx,size in
             guard points.count>1,let (lo,hi)=range else {return}
-            let left:CGFloat=12,right=size.width-12,split=size.width*(scenario==nil ? 0.86:0.62)
+            // Left gutter for the price axis; right side keeps room for the tags so they never cover the price.
+            let hasTags = !avwapLines.isEmpty || !(chart?.levels ?? []).isEmpty
+            let left:CGFloat=54,right=size.width-12,split=size.width*(scenario != nil ? 0.62:hasTags ? 0.78:0.94)
             func y(_ p:Double)->CGFloat {30+(hi-p)/(hi-lo)*(size.height-60)}
             func x(_ i:Int)->CGFloat {left+CGFloat(i)/CGFloat(points.count-1)*(split-left)}
+            // Grid: price steps of 1·2·2.5·5×10^k chosen for about five lines, months on the time axis.
+            let step=Self.niceStep((hi-lo)/5)
+            var g=(lo/step).rounded(.up)*step
+            while g<=hi {
+                var line=Path();line.move(to:CGPoint(x:left,y:y(g)));line.addLine(to:CGPoint(x:right,y:y(g)))
+                ctx.stroke(line,with:.color(Desk.line.opacity(0.55)),lineWidth:0.8)
+                ctx.draw(Text(Self.axisMoney(g,step)).font(.system(size:11,weight:.medium).monospacedDigit()).foregroundColor(Desk.ink.opacity(0.75)),
+                         at:CGPoint(x:left-6,y:y(g)),anchor:.trailing)
+                g+=step
+            }
+            for i in 1..<points.count where points[i].date.prefix(7) != points[i-1].date.prefix(7) {
+                var line=Path();line.move(to:CGPoint(x:x(i),y:24));line.addLine(to:CGPoint(x:x(i),y:size.height-24))
+                ctx.stroke(line,with:.color(Desk.line.opacity(0.55)),lineWidth:0.8)
+                let m=Int(points[i].date.dropFirst(5).prefix(2)) ?? 0
+                ctx.draw(Text("\(m)월").font(.system(size:11,weight:.medium)).foregroundColor(Desk.ink.opacity(0.75)),at:CGPoint(x:x(i),y:size.height-4),anchor:.bottom)
+            }
             // Clusters: one shaded band each, one label each (no per-level lines).
             let shown=bands.filter{visible($0) && $0.high>=lo && $0.low<=hi}
             for b in shown {
@@ -148,7 +174,7 @@ struct StageChartView:View {
             // Holding: highlight the path since the buy and mark the buy itself.
             let entryIndex=chart?.entry_mark.flatMap{m in points.firstIndex{$0.date==m.session}}
             if let e=entryIndex,let m=chart?.entry_mark {
-                var track=Path();track.move(to:CGPoint(x:x(e),y:y(points[e].close)))
+                var track=Path();track.move(to:CGPoint(x:x(e),y:y(m.price)))
                 for i in e+1..<max(e+1,points.count) {track.addLine(to:CGPoint(x:x(i),y:y(points[i].close)))}
                 let up=current>=m.price
                 ctx.stroke(track,with:.color(up ? Desk.green:Desk.red),lineWidth:4.5)
@@ -176,7 +202,9 @@ struct StageChartView:View {
                 tags.append((Text((l.kind=="support" ? "AVWAP 지지 ":"AVWAP 저항 ")+money(last.value)).font(.system(size:12,weight:.bold)).foregroundColor(c),y(last.value),c))
             }
             for l in (chart?.levels ?? []).filter({$0.price>=lo && $0.price<=hi}) {
-                var line=Path();line.move(to:CGPoint(x:split,y:y(l.price)));line.addLine(to:CGPoint(x:right,y:y(l.price)))
+                // The entry level starts at the buy itself, so the dot sits on its own line.
+                let from=l.kind=="entry" ? entryIndex.map{x($0)} ?? split:split
+                var line=Path();line.move(to:CGPoint(x:from,y:y(l.price)));line.addLine(to:CGPoint(x:right,y:y(l.price)))
                 ctx.stroke(line,with:.color(color(l.kind).opacity(0.7)),style:StrokeStyle(lineWidth:1.2,dash:[4,4]))
                 tags.append((Text(l.label+" "+money(l.price)).font(.system(size:12,weight:.semibold)).foregroundColor(color(l.kind)),y(l.price),color(l.kind)))
             }
@@ -201,7 +229,7 @@ struct StageChartView:View {
                 tags.append((Text("↘ "+s.failure).font(.system(size:13,weight:.bold)).foregroundColor(Desk.red),min(size.height-30,down.last!.y),Desk.red))
             }
             if let e=entryIndex,let m=chart?.entry_mark {
-                let pt=CGPoint(x:x(e),y:y(points[e].close))
+                let pt=CGPoint(x:x(e),y:y(m.price))
                 ctx.fill(Path(ellipseIn:CGRect(x:pt.x-7,y:pt.y-7,width:14,height:14)),with:.color(Desk.yellow))
                 Self.tag(ctx,Text("매수 "+money(m.price)).font(.system(size:12,weight:.bold)).foregroundColor(Desk.yellow),
                          CGPoint(x:pt.x,y:pt.y+14),UnitPoint(x:0.5,y:0),Desk.yellow)
@@ -218,7 +246,6 @@ struct StageChartView:View {
             for (t,ty) in zip(tags,Self.spread(tags.map{$0.1},gap:24,top:16,bottom:size.height-30)) {
                 Self.tag(ctx,t.0,CGPoint(x:right,y:ty),UnitPoint(x:1,y:0.5),t.2)
             }
-            ctx.draw(Text(points.first?.date ?? "").font(.caption).foregroundColor(Desk.muted),at:CGPoint(x:left,y:size.height-2),anchor:.bottomLeading)
             ctx.draw(Text(session).font(.caption).foregroundColor(Desk.muted),at:CGPoint(x:split,y:size.height-2),anchor:.bottomTrailing)
         }.accessibilityLabel("색칠된 띠는 여러 근거가 겹친 지지·목표·저항 구간, 실선은 실제 종가, 빨간·초록 곡선은 스윙 저점·고점에서 시작한 AVWAP(Swing 전략), 점선은 다음 단계로 가는 경우와 실패하는 경우의 예시입니다. 예측이 아닙니다.")
     }
