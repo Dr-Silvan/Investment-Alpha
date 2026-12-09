@@ -107,6 +107,35 @@ def describe(ep, data):
     return text
 
 
+def next_sessions(last_date, count):
+    """The next `count` NYSE sessions after last_date (weekdays when the calendar is unavailable)."""
+    try:
+        import market_calendar
+        from datetime import date, timedelta
+        start = date.fromisoformat(last_date)
+        c = market_calendar.calendar()
+        out = c.sessions_in_range((start + timedelta(days=1)).isoformat(), (start + timedelta(days=count * 2 + 10)).isoformat())
+        return [str(x.date()) for x in out[:count]]
+    except Exception:
+        from datetime import date, timedelta
+        d, out = date.fromisoformat(last_date), []
+        while len(out) < count:
+            d += timedelta(days=1)
+            if d.weekday() < 5:
+                out.append(d.isoformat())
+        return out
+
+
+def entry_window(ep, last_date, last_index):
+    """Stage 3 → 4: when and at what price the rule buys. Buy at max(open, trigger) on the first
+    session whose high passes the trigger, until the deadline; skip when that price exceeds max_entry."""
+    left = max(1, ep.deadline - last_index)
+    days = next_sessions(last_date, left)
+    rr = (ep.t1 - ep.trigger) / (ep.trigger - ep.stop) if ep.trigger > ep.stop else None
+    return dict(trigger=ep.trigger, max_entry=ep.max_entry, stop=ep.stop, target=ep.t1, rr=rr,
+                sessions_left=left, start=days[0] if days else None, until=days[-1] if days else None)
+
+
 FAMILY_NAME = {'vp': '거래량 분포(VP)', 'fib': '피보나치', 'ema': '이동평균(EMA)', 'swing': '스윙 고저점',
                'strategy': '전략 기준선'}
 
@@ -188,6 +217,8 @@ def stage_view(bars, market_path=None, with_stats=False):
         score, families = data.score(len(bars) - 1)
         row['score'], row['families'] = score, families
         row['clusters'] = clusters(data, ep, sig)
+        if ep.outcome == 'watching' and ep.trigger is not None:
+            row['entry_window'] = entry_window(ep, data.dates[-1], len(bars) - 1)
         if ep.outcome == 'holding':
             row['days_held'] = len(bars) - ep.entry_index
             row['unrealized'] = bars[-1]['close'] / ep.entry - 1
@@ -363,7 +394,8 @@ def app_document(view, strategy_id, close):
                  contact_session=row['session'] if row else None,
                  invalidation_price=row['stop'] if row and row.get('stop') else None,
                  current_conditions=cond, evidence=evidence, transitions=transitions,
-                 focus=focus, summary=summary, badge=_badge(row), chart=_chart(view, row, lifecycle == 'Active'))
+                 focus=focus, summary=summary, badge=_badge(row), chart=_chart(view, row, lifecycle == 'Active'),
+                 entry_window=row.get('entry_window') if row and lifecycle == 'Active' else None)
     plan = hold_plan
     if row and row.get('stop') is not None and row.get('t1') is not None and lifecycle == 'Active':
         entry = row['entry'] if row['outcome'] == 'holding' else row['trigger'] if row.get('trigger') else close

@@ -38,7 +38,7 @@ let evidence:[String:DecisionStageEvidence]
 let transitions:[DecisionTransition]
 // Stage v2 (edge_lab) fields; absent only when the v2 calculation failed.
 let version:String?;let focus:String?;let summary:String?;let principles:[String]?;let validation:String?
-let strategy:String?;let grade:String?;let score:Int?;let badge:String?;let chart:StageChart?}
+let strategy:String?;let grade:String?;let score:Int?;let badge:String?;let chart:StageChart?;let entry_window:EntryWindow?}
 private struct DecisionStageEvidence:Decodable {let session:String;let reason:String}
 private struct DecisionTransition:Decodable {let session:String;let reason:String}
 private struct DecisionCondition:Decodable {let status:String;let reason:String}
@@ -122,6 +122,7 @@ struct DecisionWorkspace:View {
                             Text(x.freshness_note ?? "자료 기준일 확인 필요").font(.caption).foregroundStyle(Desk.yellow)
                         }
                         Divider()
+                        if let w=x.stage.entry_window {EntryWindowCard(w:w)}
                         HStack(alignment:.top) {
                             VStack(alignment:.leading,spacing:10) {
                                 Text("현재 가격 · 저장 종가").foregroundStyle(Desk.muted)

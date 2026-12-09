@@ -60,7 +60,8 @@ def main():
                              peak=stage['peak_stage'], badge=stage['badge'], active=stage['lifecycle'] == 'Active',
                              expected=expected, risk=risk, rr=plan.get('rr'), own_win=own.get('win'), own_mean=own.get('mean'), own_n=own.get('n', 0), win=cell.get('win'), mean=cell.get('mean'), n=cell.get('n', 0),
                              score=view.get('score', 0), families=[FAMILY.get(f, f) for f in view.get('families', [])],
-                             grade=view.get('grade'), priority=priority(stage), holding=holding))
+                             grade=view.get('grade'), priority=priority(stage), holding=holding,
+                             entry_window=stage.get('entry_window')))
         except Exception as err:
             rows.append(dict(id=e['id'], ticker=ticker, session=session, error=f'{type(err).__name__}: {err}'))
     print(json.dumps(dict(ok=True, rows=rows), ensure_ascii=False, allow_nan=False))
