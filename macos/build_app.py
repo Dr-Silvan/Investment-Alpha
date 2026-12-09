@@ -14,6 +14,6 @@ subprocess.run(['iconutil','-c','icns',str(build/'AppIcon.iconset'),'-o',str(con
 shutil.copytree(root/'Resources',contents/'Resources',dirs_exist_ok=True)
 shutil.copytree(root/'engine/decision_support',contents/'Resources/DecisionSupport/decision_support',dirs_exist_ok=True,ignore=shutil.ignore_patterns('__pycache__','*.pyc'))
 shutil.copytree(root/'engine/edge_lab',contents/'Resources/DecisionSupport/edge_lab',dirs_exist_ok=True,ignore=shutil.ignore_patterns('__pycache__','*.pyc'))
-(contents/'Info.plist').write_bytes(plistlib.dumps(dict(CFBundleName='주식 관측소',CFBundleDisplayName='주식 관측소',CFBundleExecutable='PulseDesk',CFBundleIdentifier='local.investing.pulsedesk',CFBundleVersion='2026120901',CFBundleShortVersionString='1.2.0',CFBundlePackageType='APPL',CFBundleIconFile='AppIcon',NSHighResolutionCapable=True,LSMinimumSystemVersion='14.0',NSPrincipalClass='NSApplication')))
+(contents/'Info.plist').write_bytes(plistlib.dumps(dict(CFBundleName='주식 관측소',CFBundleDisplayName='주식 관측소',CFBundleExecutable='PulseDesk',CFBundleIdentifier='local.investing.pulsedesk',CFBundleVersion='2026120902',CFBundleShortVersionString='1.3.0',CFBundlePackageType='APPL',CFBundleIconFile='AppIcon',NSHighResolutionCapable=True,LSMinimumSystemVersion='14.0',NSPrincipalClass='NSApplication')))
 subprocess.run(['codesign','--force','--deep','--sign','-',str(app)],check=True)
 print(app)
