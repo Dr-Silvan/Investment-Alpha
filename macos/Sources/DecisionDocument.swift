@@ -68,6 +68,7 @@ struct DecisionWorkspace:View {
     @State private var summary:[String:SignalSummaryRow]=[:]
     @State private var summarizing=false
     @State private var showTable=false
+    @State private var cache:[String:DecisionItem]=[:]  // documents already read in this list
     /// Day's signals plus still-tracked episodes, highest Stage first once the summary is in.
     private var entries:[DeskEntry] {
         let latest=tracker?.session ?? events.map(\.session).max() ?? ""
@@ -387,7 +388,9 @@ struct DecisionWorkspace:View {
         }.accessibilityLabel("실선은 실제 종가, 초록과 붉은 점선은 긍정·부정 조건의 예시. 예측이 아닙니다.")
     }
     private func load() async {
-        guard let event=selectedEvent else{item=nil;error="";loading=false;return};loading=true;error="";item=nil;strategyIndex=0
+        guard let event=selectedEvent else{item=nil;error="";loading=false;return}
+        if let cached=cache[event.id] {item=cached;error="";loading=false;strategyIndex=bestStrategy(cached);return}
+        loading=true;error="";item=nil;strategyIndex=0
         let selected=event.ticker
         let eventID=event.eventID ?? ""  // tracked episodes: analysis at the latest session, no event link
         let session=event.session
@@ -400,10 +403,14 @@ struct DecisionWorkspace:View {
         }.value
         guard !Task.isCancelled else{return}
         item=result?.item;error=result?.error ?? (result?.ok==true ? "":"분석 자료를 읽지 못했습니다.");loading=false
-        // Open the strategy whose Stage v2 episode is furthest along.
-        if let docs=item?.strategy_documents,let best=docs.indices.max(by:{
+        if let loaded=item {cache[event.id]=loaded;strategyIndex=bestStrategy(loaded)}
+    }
+    /// The strategy whose Stage v2 episode is furthest along opens first.
+    private func bestStrategy(_ x:DecisionItem)->Int {
+        let docs=x.strategy_documents
+        return docs.indices.max(by:{
             let a=docs[$0].stage,b=docs[$1].stage
             return (a.lifecycle=="Active" ? 1:0,a.stage,a.peak_stage)<(b.lifecycle=="Active" ? 1:0,b.stage,b.peak_stage)
-        }) {strategyIndex=best}
+        }) ?? 0
     }
 }

@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 // Stage v2 chart: what we are watching now (focus zone, key lines, swing structure)
@@ -126,7 +127,8 @@ struct StageChartView:View {
 struct SignalSummaryRow:Decodable,Identifiable {
     let id:String;let ticker:String;let session:String
     let strategy:String?;let stage:Int?;let peak:Int?;let badge:String?;let active:Bool?
-    let expected:Double?;let rr:Double?;let win:Double?;let mean:Double?;let n:Int?
+    let expected:Double?;let risk:Double?;let rr:Double?;let win:Double?;let mean:Double?;let n:Int?
+    let own_win:Double?;let own_mean:Double?;let own_n:Int?
     let score:Int?;let families:[String]?;let grade:String?;let error:String?
 }
 struct SignalSummaryReply:Decodable {let ok:Bool;let rows:[SignalSummaryRow];let error:String?}
@@ -167,47 +169,113 @@ struct SignalSummaryTable:View {
     let events:[DeskEntry];let summary:[String:SignalSummaryRow];let companies:[CompanyItem];let loading:Bool
     let open:(Int)->Void
     @Environment(\.dismiss) private var dismiss
-    struct Line:Identifiable {let id:Int;let ticker:String;let isNew:Bool;let tracked:Bool;let sector:String;let strategy:String;let stage:String;let expected:String;let rr:String;let win:String;let mean:String;let support:String}
+    static let families=["모멘텀","자금 흐름","추세","패턴","다이버전스"]
     func pct(_ x:Double?,signed:Bool=false)->String {x.map{String(format:signed ? "%+.1f%%":"%.0f%%",$0*100)} ?? "—"}
-    var lines:[Line] {
-        events.enumerated().map {i,e in
+    /// Short Korean sector name ("Consumer & Retail — 소비재·유통" → "소비재·유통"), cut at the first comma.
+    func sector(_ ticker:String)->String {
+        guard let raw=companies.first(where:{$0.ticker==ticker})?.profile.sector,!raw.isEmpty else {return "섹터 미정"}
+        let parts=raw.components(separatedBy:"—")
+        var name=(parts.count>1 ? parts[1]:parts[0]).trimmingCharacters(in:.whitespaces)
+        if let cut=name.firstIndex(where:{",(/".contains($0)}) {name=String(name[..<cut]).trimmingCharacters(in:.whitespaces)}
+        return name.count>12 ? String(name.prefix(11))+"…":name
+    }
+    static let sectorPalette:[Color]=[Color(hex:0x365D44),Color(hex:0x805E1B),Color(hex:0x5B76B5),Color(hex:0x874C40),Color(hex:0x6B5B95),Color(hex:0x2F7A78),Color(hex:0x9A6B3F)]
+    func sectorChip(_ ticker:String)->some View {
+        let name=sector(ticker)
+        let color=Self.sectorPalette[abs(name.unicodeScalars.reduce(0){$0&+Int($1.value)})%Self.sectorPalette.count]
+        return Text(name).font(.system(size:12,weight:.semibold)).lineLimit(1).padding(.horizontal,8).padding(.vertical,3)
+            .background(color.opacity(0.14),in:Capsule()).foregroundStyle(color)
+    }
+    func copy() {
+        let head=["종목","구분","섹터","전략","Stage","상태","목표까지","손절까지","손익비","성공률 S&P500","평균 S&P500","성공률 종목","평균 종목","보조지표"]
+        let rows=events.map {e->[String] in
             let r=summary[e.id]
-            let sector=companies.first{$0.ticker==e.ticker}?.profile.sector ?? "—"
-            let stage=r?.stage.map{"\($0) · "+(r?.badge ?? "")} ?? (r?.error != nil ? "계산 실패":"—")
-            let support=r.map{"\($0.score ?? 0)/5"+(($0.families ?? []).isEmpty ? "":" · "+($0.families ?? []).joined(separator:", "))} ?? "—"
-            return Line(id:i,ticker:e.ticker,isNew:e.isNew,tracked:e.tracked,sector:sector,strategy:(r?.stage ?? 0)>0 ? (r?.strategy ?? "—"):"—",stage:stage,
-                        expected:pct(r?.expected,signed:true),rr:r?.rr.map{String(format:"1 : %.1f",$0)} ?? "—",
-                        win:pct(r?.win),mean:pct(r?.mean,signed:true),support:support)
+            return [e.ticker,e.isNew ? "NEW":e.tracked ? "추적":"",sector(e.ticker),(r?.stage ?? 0)>0 ? (r?.strategy ?? ""):"",
+                    "\(r?.stage ?? 0)",r?.badge ?? "",pct(r?.expected,signed:true),pct(r?.risk,signed:true),r?.rr.map{String(format:"1:%.1f",$0)} ?? "",
+                    pct(r?.win),pct(r?.mean,signed:true),(r?.own_n ?? 0)>0 ? pct(r?.own_win):"",(r?.own_n ?? 0)>0 ? pct(r?.own_mean,signed:true):"",
+                    "\(r?.score ?? 0)/5 "+(r?.families ?? []).joined(separator:",")]
         }
+        let text=([head]+rows).map{$0.joined(separator:"\t")}.joined(separator:"\n")
+        NSPasteboard.general.clearContents();NSPasteboard.general.setString(text,forType:.string)
+    }
+    func header(_ t:String,_ w:CGFloat)->some View {Text(t).font(.system(size:13,weight:.semibold)).frame(width:w,alignment:.leading)}
+    func stagePips(_ stage:Int,_ active:Bool)->some View {
+        HStack(spacing:3) {ForEach(0..<6,id:\.self) {i in
+            Capsule().fill(i==stage ? (active ? Desk.yellow:Desk.muted):i<stage ? Desk.green:Desk.line).frame(width:20,height:9)
+        }}
+    }
+    func rateBar(_ label:String,_ win:Double?,_ n:Int?)->some View {
+        HStack(spacing:6) {
+            Text(label).font(.system(size:12,weight:.semibold)).frame(width:38,alignment:.leading)
+            ZStack(alignment:.leading) {
+                Capsule().fill(Desk.line.opacity(0.6)).frame(width:80,height:9)
+                Capsule().fill((win ?? 0)>=0.55 ? Desk.green:Desk.yellow).frame(width:80*CGFloat(win ?? 0),height:9)
+            }
+            Text((n ?? 0)>0 ? pct(win):"—").font(.system(size:14,weight:.bold)).frame(width:42,alignment:.trailing)
+        }
+    }
+    func row(_ i:Int,_ e:DeskEntry)->some View {
+        let r=summary[e.id],stage=r?.stage ?? 0
+        return Button {open(i);dismiss()} label:{
+            HStack(spacing:14) {
+                VStack(alignment:.leading,spacing:3) {
+                    HStack(spacing:6) {
+                        Text(e.ticker).font(.system(size:19,weight:.bold))
+                        if e.isNew {NewSticker()} else if e.tracked {Text("추적").font(.system(size:11,weight:.bold)).padding(.horizontal,6).padding(.vertical,2).background(Desk.green.opacity(0.16),in:Capsule()).foregroundStyle(Desk.green)}
+                    }
+                    sectorChip(e.ticker)
+                }.frame(width:190,alignment:.leading)
+                Text(stage>0 ? (r?.strategy ?? "—"):"—").font(.system(size:15,weight:.semibold)).lineLimit(1).frame(width:120,alignment:.leading)
+                VStack(alignment:.leading,spacing:4) {
+                    stagePips(stage,r?.active ?? false)
+                    Text("\(stage)단계 · "+(r?.badge ?? (r?.error != nil ? "계산 실패":"계산 중"))).font(.system(size:14,weight:.semibold))
+                        .foregroundStyle((r?.active ?? false) ? Desk.yellow:Desk.ink).lineLimit(1)
+                }.frame(width:170,alignment:.leading)
+                VStack(alignment:.leading,spacing:3) {
+                    if r?.expected != nil {
+                        HStack(spacing:8) {
+                            Text("▲ "+pct(r?.expected,signed:true)).foregroundStyle(Desk.green)
+                            Text("▼ "+pct(r?.risk,signed:true)).foregroundStyle(Desk.red)
+                        }.font(.system(size:15,weight:.bold))
+                        Text("손익비 "+(r?.rr.map{String(format:"1 : %.1f",$0)} ?? "—")).font(.system(size:13,weight:.semibold))
+                    } else {Text("계획 없음").font(.system(size:14))}
+                }.frame(width:150,alignment:.leading)
+                VStack(alignment:.leading,spacing:4) {
+                    rateBar("S&P",r?.win,r?.n)
+                    rateBar("종목",r?.own_win,r?.own_n)
+                }.frame(width:180,alignment:.leading)
+                HStack(spacing:5) {
+                    ForEach(Self.families,id:\.self) {f in
+                        Circle().fill((r?.families ?? []).contains(f) ? Desk.green:Desk.line).frame(width:12,height:12).help(f)
+                    }
+                    Text("\(r?.score ?? 0)/5").font(.system(size:14,weight:.bold))
+                }.frame(width:120,alignment:.leading)
+            }.padding(.vertical,10).padding(.horizontal,14).frame(maxWidth:.infinity,alignment:.leading)
+                .background(i%2==0 ? Desk.sheet:Desk.paper.opacity(0.45)).contentShape(Rectangle())
+        }.buttonStyle(.plain)
     }
     var body:some View {
         VStack(alignment:.leading,spacing:12) {
             HStack {
-                Text("요약표 · \(events.map(\.session).max() ?? "")").font(.title3.bold())
+                Text("요약표 · \(events.map(\.session).max() ?? "") · \(events.count)건").font(.title2.bold())
                 if loading {ProgressView().controlSize(.small)}
                 Spacer()
+                Button {copy()} label:{Label("표 복사",systemImage:"doc.on.doc")}.help("엑셀에 붙여 넣을 수 있게 복사")
                 Button("닫기") {dismiss()}.keyboardShortcut(.cancelAction)
             }
-            Table(lines) {
-                TableColumn("종목") {l in
-                    HStack(spacing:6) {
-                        Button(l.ticker) {open(l.id);dismiss()}.buttonStyle(.borderless).font(.headline)
-                        if l.isNew {NewSticker()}
-                        else if l.tracked {Text("추적").font(.system(size:10,weight:.bold)).padding(.horizontal,5).padding(.vertical,2).background(Desk.green.opacity(0.15),in:Capsule()).foregroundStyle(Desk.green)}
-                    }
-                }.width(110)
-                TableColumn("섹터",value:\.sector)
-                TableColumn("전략",value:\.strategy).width(110)
-                TableColumn("Stage",value:\.stage).width(110)
-                TableColumn("목표까지",value:\.expected).width(70)
-                TableColumn("손익비",value:\.rr).width(60)
-                TableColumn("성공률",value:\.win).width(60)
-                TableColumn("평균 수익률",value:\.mean).width(80)
-                TableColumn("보조지표",value:\.support)
-            }.frame(minHeight:300)
-            Text("NEW = 이번 거래일에 새로 잡힌 신호 · 추적 = 예전 신호지만 아직 Stage가 진행 중. 목표까지 = 가상 계획의 진입가 → 1차 목표. 성공률·평균 수익률 = S&P 500 10년, 같은 전략·같은 Stage, 20거래일 보유(5단계는 관리 규칙 결과). 보조지표 = 모멘텀·자금 흐름·추세·패턴·다이버전스 중 충족 수. 연구용 기술 통계입니다.")
-                .font(.caption).fixedSize(horizontal:false,vertical:true)
-        }.padding(20).frame(minWidth:980,minHeight:440).background(Desk.sheet).foregroundStyle(Desk.ink)
+            HStack(spacing:14) {
+                header("종목 · 섹터",190);header("전략",120);header("Stage",170);header("목표 ▲ · 손절 ▼",150)
+                header("성공률 (20거래일)",180);header("보조지표",120)
+            }.padding(.horizontal,14)
+            ScrollView {
+                LazyVStack(spacing:0) {ForEach(Array(events.enumerated()),id:\.element.id) {i,e in row(i,e)}}
+            }.background(Desk.sheet).clipShape(RoundedRectangle(cornerRadius:10)).overlay(RoundedRectangle(cornerRadius:10).stroke(Desk.line))
+            HStack(spacing:16) {
+                Label("NEW 오늘 새로 잡힌 신호",systemImage:"sparkle")
+                Label("추적 예전 신호, Stage 진행 중",systemImage:"arrow.triangle.2.circlepath")
+                Label("보조지표 점: 모멘텀 · 자금 흐름 · 추세 · 패턴 · 다이버전스",systemImage:"circle.fill")
+            }.font(.system(size:13,weight:.medium))
+        }.padding(22).frame(minWidth:1060,minHeight:520).background(Desk.paper).foregroundStyle(Desk.ink)
     }
 }
 

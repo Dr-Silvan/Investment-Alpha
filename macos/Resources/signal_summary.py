@@ -27,7 +27,7 @@ def main():
             if key not in cache:
                 saved = json.loads((runtime / 'data/watchlist/history' / f'{ticker}.json').read_text())
                 bars = [b for b in saved['bars'] if b['date'] <= session]
-                view = stage_view(bars, spy if spy.exists() else None)
+                view = stage_view(bars, spy if spy.exists() else None, with_stats=True)
                 docs = []
                 for sid in STRATEGY_OF:
                     stage, plan = app_document(view, sid, bars[-1]['close'])
@@ -37,12 +37,15 @@ def main():
             stage, plan = max(docs, key=lambda d: (d[0]['lifecycle'] == 'Active', d[0]['stage'], d[0]['peak_stage']))
             name = stage['strategy']
             cell = universe.get(name, {}).get(str(stage['stage']), {}).get('rule' if stage['stage'] == 5 else '20', {})
-            expected = None
+            expected = risk = None
             if plan['status'] == 'valid' and plan['entry']:
                 expected = plan['target'] / plan['entry'] - 1
+                risk = plan['stop'] / plan['entry'] - 1
+            own = ((view.get('stats') or {}).get('stats') or {}).get(name or '', {}).get(str(stage['stage']), {}) \
+                .get('rule' if stage['stage'] == 5 else '20', {})
             rows.append(dict(id=e['id'], ticker=ticker, session=session, strategy=name, stage=stage['stage'],
                              peak=stage['peak_stage'], badge=stage['badge'], active=stage['lifecycle'] == 'Active',
-                             expected=expected, rr=plan.get('rr'), win=cell.get('win'), mean=cell.get('mean'), n=cell.get('n', 0),
+                             expected=expected, risk=risk, rr=plan.get('rr'), own_win=own.get('win'), own_mean=own.get('mean'), own_n=own.get('n', 0), win=cell.get('win'), mean=cell.get('mean'), n=cell.get('n', 0),
                              score=view.get('score', 0), families=[FAMILY.get(f, f) for f in view.get('families', [])],
                              grade=view.get('grade')))
         except Exception as err:
