@@ -1,6 +1,7 @@
 """Research signal draft. No notifications/orders. Numeric limits are provisional.
 Only the same-anchor close recovery branch is implemented as a buy candidate.
 Below-VWAP reversal exceptions remain review-only.
+Usage: research only. Not used by the app, scheduled scan or alerts; only audit_history.py (manual CLI) imports it.
 """
 from dataclasses import dataclass, asdict
 from engine import Bar, State
