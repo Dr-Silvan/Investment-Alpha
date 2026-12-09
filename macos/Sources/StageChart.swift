@@ -14,7 +14,9 @@ struct StageBand:Decodable {
     var title:String {kind=="support" ? "지지 구간":kind=="target" ? "1차 목표 구간":"저항 구간"}
     var isPoint:Bool {high-low<1e-9}
 }
-struct StageChart:Decodable {let levels:[StageLevel];let zone:StageZone?;let bands:[StageBand]?;let scenario:StageScenario?}
+struct StageChart:Decodable {let levels:[StageLevel];let zone:StageZone?;let bands:[StageBand]?;let scenario:StageScenario?;let entry_mark:StageEntryMark?}
+/// Holding episodes: where the (virtual) buy happened; the chart marks it and tracks the price from there.
+struct StageEntryMark:Decodable {let session:String;let price:Double}
 struct StageChartPoint {let date:String;let close:Double}
 struct StageChartSwing {let label:String;let price:Double;let date:String}
 
@@ -119,6 +121,14 @@ struct StageChartView:View {
             var path=Path()
             for (i,p) in points.enumerated() {let pt=CGPoint(x:x(i),y:y(p.close));if i==0 {path.move(to:pt)} else {path.addLine(to:pt)}}
             ctx.stroke(path,with:.color(Desk.ink),lineWidth:2.6)
+            // Holding: highlight the path since the buy and mark the buy itself.
+            let entryIndex=chart?.entry_mark.flatMap{m in points.firstIndex{$0.date==m.session}}
+            if let e=entryIndex,let m=chart?.entry_mark {
+                var track=Path();track.move(to:CGPoint(x:x(e),y:y(m.price)))
+                for i in e..<points.count {track.addLine(to:CGPoint(x:x(i),y:y(points[i].close)))}
+                let up=current>=m.price
+                ctx.stroke(track,with:.color(up ? Desk.green:Desk.red),lineWidth:4.5)
+            }
             // Swing structure.
             if showSwing {
                 let index=Dictionary(points.enumerated().map{($1.date,$0)},uniquingKeysWith:{a,_ in a})
@@ -158,7 +168,15 @@ struct StageChartView:View {
                 tags.append((Text("↗ "+s.success).font(.system(size:13,weight:.bold)).foregroundColor(Desk.green),up.last!.y,Desk.green))
                 tags.append((Text("↘ "+s.failure).font(.system(size:13,weight:.bold)).foregroundColor(Desk.red),min(size.height-30,down.last!.y),Desk.red))
             }
-            ctx.fill(Path(ellipseIn:CGRect(x:now.x-7,y:now.y-7,width:14,height:14)),with:.color(Desk.yellow))
+            if let e=entryIndex,let m=chart?.entry_mark {
+                let pt=CGPoint(x:x(e),y:y(m.price))
+                ctx.fill(Path(ellipseIn:CGRect(x:pt.x-8,y:pt.y-8,width:16,height:16)),with:.color(Desk.yellow))
+                Self.tag(ctx,Text("매수 "+money(m.price)).font(.system(size:12,weight:.bold)).foregroundColor(Desk.yellow),
+                         CGPoint(x:pt.x,y:pt.y+14),UnitPoint(x:0.5,y:0),Desk.yellow)
+                ctx.stroke(Path(ellipseIn:CGRect(x:now.x-5,y:now.y-5,width:10,height:10)),with:.color(Desk.ink),lineWidth:2)
+            } else {
+                ctx.fill(Path(ellipseIn:CGRect(x:now.x-7,y:now.y-7,width:14,height:14)),with:.color(Desk.yellow))
+            }
             // Band labels on the left, over the price history.
             for (b,ly) in zip(shown,bandY) {
                 let range=b.isPoint ? money(b.low):money(b.low)+"–"+money(b.high)

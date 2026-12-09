@@ -140,6 +140,11 @@ struct DecisionWorkspace:View {
                             VStack(alignment:.leading,spacing:10) {
                                 Text("현재 가격 · 저장 종가").foregroundStyle(Desk.muted)
                                 Text("$"+number(x.chart.last?.close)).font(.system(size:30,weight:.bold))
+                                if let m=x.stage.chart?.entry_mark,let c=x.chart.last?.close {
+                                    let r=c/m.price-1
+                                    Text(String(format:"매수 $%.2f (%@) · 수익률 %+.1f%%",m.price,String(m.session.suffix(5)).replacingOccurrences(of:"-",with:"/"),r*100))
+                                        .font(.system(size:14,weight:.semibold)).foregroundStyle(r>=0 ? Desk.green:Desk.red)
+                                }
                             }.frame(maxWidth:.infinity,alignment:.leading)
                             VStack(alignment:.leading,spacing:10) {
                                 Text("분석 유형").foregroundStyle(Desk.muted)
