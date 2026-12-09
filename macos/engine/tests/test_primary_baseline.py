@@ -26,9 +26,11 @@ class PrimaryBaselineTests(unittest.TestCase):
             out = Path(folder)
             shutil.copytree(FIXTURE / 'history', out / 'history')
             rows = [
-                {k: v for k, v in scan_one(symbol, out, False).items() if k not in ('supplemental','laser')}
+                {k: v for k, v in scan_one(symbol, out, False).items() if k not in ('supplemental','laser','harmonic_signal')}
                 for symbol in manifest['symbols']
             ]
+            # harmonic_signal is an additive layer added after this fixture was frozen,
+            # excluded like supplemental/laser so the frozen AVWAP contract still applies.
             # User-authorized v5 tightens Discount only. Preserve the frozen
             # AVWAP inputs/results and zone geometry; do not rewrite S0 fixtures.
             self.assertEqual([{k:v for k,v in r.items() if k!='discount'} for r in rows],
