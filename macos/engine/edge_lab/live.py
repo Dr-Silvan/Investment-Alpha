@@ -16,7 +16,7 @@ VALIDATION = ('S&P 400 중형주 최종 판정(2026-12-09): 검증 통과 전략
               'Discount 200 +3.3%p(95% −0.8~+7.9), Discount 50 +2.3%p, Swing AVWAP +0.8%p. 연구용 참고 정보입니다.')
 PRINCIPLES = [
     '0 환경: 시장(SPY 200일선·EMA21/50)과 종목 EMA21/50/89 배열로 A·B·C 등급. 막지 않고 비중만 조절',
-    '1 신호: Discount 50/200, Swing AVWAP, Harmonics의 매수 후보. Laser는 제외',
+    '1 신호: Discount 50/200, Swing AVWAP, Harmonics의 매수 후보',
     '2 자리: 근거 2개 이상이 모인 지지 구간 위, 1차 목표까지 손익비 2:1 이상',
     '3 반응: 10거래일 안에 구간 방어 + 반전 봉 + 거래량 20일 평균 1.2배 이상(역추세형은 RSI 회복, Discount는 박스 상단 회복)',
     '4 진입: 반응 봉 고가를 3거래일 안에 돌파할 때, 최대 진입가 이하에서만. 넘으면 추격하지 않음',
@@ -385,10 +385,10 @@ def app_document(view, strategy_id, close):
         stage = dict(base, lifecycle='Unobserved', stage=0, peak_stage=0, stage_dwell_sessions=0,
                      contact_session=None, invalidation_price=None, evidence={},
                      current_conditions={'0': dict(status='pass', reason=f'환경 {GRADE_TEXT.get(grade, grade)}'),
-                                         '1': dict(status='fail', reason='Laser는 Stage v2 매수 신호에서 제외(검증에서 일관된 음수)')},
-                     focus='Laser는 Stage v2 매수 신호로 쓰지 않습니다', badge='연구 제외',
+                                         '1': dict(status='fail', reason='Stage v2 매수 신호로 쓰지 않는 전략')},
+                     focus='Stage v2 매수 신호로 쓰지 않는 전략입니다', badge='제외', state='wait', end_reason=None,
                      chart=_chart(view, None, False),
-                     summary='Laser 제외 · 다른 전략을 선택해 단계를 확인하세요')
+                     summary='다른 전략을 선택해 단계를 확인하세요')
         return stage, hold_plan
     row = next((r for r in view.get('items', []) if r['strategy'] == name), None)
     cond = _conditions(row, grade, session)
@@ -424,6 +424,14 @@ def app_document(view, strategy_id, close):
                  current_conditions=cond, evidence=evidence, transitions=transitions,
                  focus=focus, summary=summary, badge=_badge(row), chart=_chart(view, row, lifecycle == 'Active'),
                  entry_window=row.get('entry_window') if row and lifecycle == 'Active' else None)
+    # List grouping: waiting for a new signal vs an episode that ended, with a one-line reason.
+    if lifecycle == 'Active':
+        stage['state'], stage['end_reason'] = ('hold' if row['outcome'] == 'holding' else 'live'), None
+    elif row is None:
+        stage['state'], stage['end_reason'] = 'wait', None
+    else:
+        stage['state'] = 'ended'
+        stage['end_reason'] = '청산 완료' if row['outcome'] == 'entered' else f"Stage {max(1, row['stage'])}에서 탈락"
     plan = hold_plan
     if row and row.get('stop') is not None and row.get('t1') is not None and lifecycle == 'Active':
         entry = row['entry'] if row['outcome'] == 'holding' else row['trigger'] if row.get('trigger') else close

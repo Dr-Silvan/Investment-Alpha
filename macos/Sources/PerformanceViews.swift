@@ -48,7 +48,8 @@ final class PerformanceSelection:ObservableObject {
     }
     func reconcile(_ summary:PerformanceSummary) {
         if query.strategy=="Harmonics" {query.kind="매수"}
-        query.days=query.strategy=="Laser" ? 21:([2,10,20].contains(query.days) ? query.days:(query.strategy=="Swing" ? 10:2))
+        if query.strategy=="Laser" {query.strategy="Swing"}  // Laser removed (2026-12-09)
+        query.days=[2,10,20].contains(query.days) ? query.days:(query.strategy=="Swing" ? 10:2)
         let candidates=summary.records.filter{$0.strategy==query.strategy && $0.kind==query.kind && $0.cohort==query.cohort}
         if !candidates.contains(where:{$0.rule==query.rule}) {query.rule=candidates.sorted{$0.session>$1.session}.first?.rule ?? ""}
         if query.strategy != "Discount" {query.layer="전체"}
@@ -64,11 +65,11 @@ struct PerformancePanel:View {
         VStack(alignment:.leading,spacing:16) {
             HStack {Text("현재 전략의 성과").font(.system(size:17,weight:.semibold,design:.serif));Spacer();Text("체결 후 \(selection.query.days)거래일").font(.caption).foregroundStyle(Desk.muted)}
             HStack(spacing:12) {
-                Picker("전략",selection:$selection.query.strategy){ForEach(["Laser","Swing","Discount","Harmonics"],id:\.self){Text($0)}}.labelsHidden().frame(width:130)
+                Picker("전략",selection:$selection.query.strategy){ForEach(["Swing","Discount","Harmonics"],id:\.self){Text($0)}}.labelsHidden().frame(width:130)
                     .onChange(of:selection.query.strategy){_,_ in selection.reconcile(summary)}
                 Picker("신호",selection:$selection.query.kind){Text("의심").tag("의심");Text("매수").tag("매수")}.pickerStyle(.segmented).frame(width:130)
                     .onChange(of:selection.query.kind){_,_ in selection.reconcile(summary)}
-                if selection.query.strategy != "Laser" {Picker("기간",selection:$selection.query.days){ForEach([2,10,20],id:\.self){Text("\($0)거래일").tag($0)}}.labelsHidden().frame(width:125)}
+                Picker("기간",selection:$selection.query.days){ForEach([2,10,20],id:\.self){Text("\($0)거래일").tag($0)}}.labelsHidden().frame(width:125)
                 Spacer(minLength:0)
             }
             filterBar

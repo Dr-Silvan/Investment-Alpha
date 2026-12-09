@@ -30,7 +30,6 @@ try:
 
     rows=replay(symbol,bars,sessions_between(bars[0].date,bars[-1].date),metadata,Config(enabled=True),recorded_events=records)
     if not rows:raise ValueError('분석에 필요한 과거 자료 부족')
-    from laser_signals import evaluate as evaluate_laser
     # Consume existing scanner's harmonic result only when the session matches.
     harmonic=None
     scan_path=runtime/'data/watchlist/latest_scan.json'
@@ -38,7 +37,7 @@ try:
         scan=json.loads(scan_path.read_text())
         row=next((r for r in scan.get('results',[]) if r.get('ticker')==symbol and r.get('date')==bars[-1].date),None)
         if row: harmonic=row.get('harmonic_signal')
-    attach_latest_outputs(rows[-1],bars,laser=evaluate_laser(bars),harmonic=harmonic,config=Config(enabled=True))
+    attach_latest_outputs(rows[-1],bars,laser=None,harmonic=harmonic,config=Config(enabled=True))
     if event_id:
         from decision_support.selection import select_event_document
         select_event_document(rows[-1],event_id)

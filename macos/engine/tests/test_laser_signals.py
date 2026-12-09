@@ -103,7 +103,7 @@ class LaserTests(unittest.TestCase):
             deliver(items,Path(tmp)/'test.sqlite3',sent.append)
             self.assertEqual(len(sent),1)
 
-    def test_worker_delivery_without_primary_signal_and_repeat_is_idempotent(self):
+    def test_worker_no_longer_sends_laser_even_if_config_enabled(self):
         import json
         from pathlib import Path
         from tempfile import TemporaryDirectory
@@ -118,9 +118,10 @@ class LaserTests(unittest.TestCase):
             (root/'laser_config.json').write_text(json.dumps(dict(version='laser-daily-candidate-v1',enabled=True,effective_after_session='2026-10-22')))
             with patch.object(a,'ROOT',root),patch.object(a,'DATA',data),patch.object(a,'CONFIG',config),patch.object(a,'due_session',return_value='2026-10-23'),patch.object(a,'load_watchlist',return_value={'tickers':['TEST']}),patch.object(a,'run',return_value=report) as scan,patch.object(a,'credentials',return_value={'token':'fake','chat_id':1}),patch.object(a,'messages',return_value=[]),patch.object(a,'api') as send,patch('scan_watchlist.verify_chart_cache',return_value=True) as gate:
                 a.work();a.work()
-                self.assertEqual(scan.call_count,1);self.assertEqual(send.call_count,2)
+                # Laser was removed (2026-12-09): only the daily summary goes out, once.
+                self.assertEqual(scan.call_count,1);self.assertEqual(send.call_count,1)
                 gate.assert_called_once()
                 texts=[call.kwargs['text'] for call in send.call_args_list]
-                self.assertIn('Laser',texts[0]);self.assertIn('시장 확인 불완전',texts[0])
+                self.assertNotIn('Laser',texts[0])
                 state=json.loads((data/'auto_state.json').read_text())
-                self.assertIn('laser-daily-candidate-v1',state['completed_rules'])
+                self.assertNotIn('laser',state['completed_rules'])

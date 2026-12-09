@@ -28,14 +28,11 @@ def work():
     discount_config = json.loads((ROOT/'discount_config.json').read_text())
     discount_enabled = discount_config.get('delivery_enabled', False)
     rule_revision = 'AVWAP+'+discount_config['version'] if discount_enabled else 'AVWAP'
-    laser_path=ROOT/'laser_config.json'
-    laser_config=json.loads(laser_path.read_text()) if laser_path.exists() else {'enabled':False}
-    laser_enabled=laser_config.get('enabled') and session>laser_config['effective_after_session']
-    if laser_enabled:rule_revision+='+'+laser_config['version']
     state_path = DATA / 'auto_state.json'
     state = json.loads(state_path.read_text()) if state_path.exists() else {}
     # A tightening applies to future sessions; do not re-alert a completed legacy session.
-    revision_complete = state.get('completed_rules', 'AVWAP') == rule_revision
+    # Laser was removed (2026-12-09): a session completed while it was on counts as complete.
+    revision_complete = state.get('completed_rules', 'AVWAP').split('+laser')[0] == rule_revision
     if discount_enabled and session <= discount_config.get('effective_after_session', ''):
         revision_complete = revision_complete or state.get('completed_rules') == 'AVWAP+'+discount_config.get('previous_version', '')
     if (session <= discount_config.get('effective_after_session', '')
@@ -65,9 +62,6 @@ def work():
                 failed[ticker]='차트 자료 검증 보류: '+str(error)
     items = messages(dict(report, results=valid), session, calendar_checked=True,
                      discount_enabled=discount_enabled)
-    if laser_enabled:
-        from laser_signals import messages as laser_messages
-        items+=laser_messages(dict(report,results=valid),session,laser_config)
     from harmonic_signals import messages as harmonic_messages, EFFECTIVE_AFTER_SESSION
     items+=harmonic_messages(dict(report,results=valid),session)
     harmonic_hold={r['ticker']: 'Harmonics 판정 보류' for r in valid if session>EFFECTIVE_AFTER_SESSION and r.get('harmonic_signal',{}).get('status','DATA_BLOCKED')=='DATA_BLOCKED'}
@@ -77,8 +71,6 @@ def work():
         items=enrich(dict(report,results=valid),items,ROOT,persist=True)
     except Exception:
         pass  # Supplemental failure must never block primary delivery.
-    laser_hold={r['ticker']:'Laser 지표 판정 보류' for r in valid
-                if laser_enabled and r.get('laser',{}).get('status','DATA_BLOCKED')=='DATA_BLOCKED'}
     if control:
         control_store.record_signals(dict(report,results=valid),items)
         control_store.record_run(session,report,delivery_enabled)
@@ -91,9 +83,9 @@ def work():
     except Exception as error:
         print('Stage 추적 보류:', str(error), flush=True)
     if not delivery_enabled:
-        if not failed and not laser_hold:
+        if not failed:
             state.update(completed_session=session,completed_rules=rule_revision,notifications_sent=False,completed_utc=datetime.now(timezone.utc).isoformat())
-        state.update(last_checked_session=session,last_checked_utc=now.isoformat(),failed_tickers=dict(failed,**laser_hold))
+        state.update(last_checked_session=session,last_checked_utc=now.isoformat(),failed_tickers=dict(failed))
         tmp=state_path.with_suffix('.tmp');tmp.write_text(json.dumps(state,ensure_ascii=False,indent=2));tmp.replace(state_path)
         print('검사 기록 저장 · 알림 발송 꺼짐:',session,flush=True)
         return
@@ -120,9 +112,8 @@ def work():
         summary_key = f'summary|{session}' + ('|'+rule_revision if discount_enabled else '')
         summary = (f'✅ 미국 {session} 장 마감 검사 완료\n'
                    f'등록 {len(watchlist["tickers"])}종목 · 알림 대상 {candidate_count}종목\n'
-                   + ('적용 조건: AVWAP + Discount 50일·200일' if discount_enabled else '적용 조건: AVWAP') + (' + Laser\n' if laser_enabled else '\n') +
+                   + ('적용 조건: AVWAP + Discount 50일·200일\n' if discount_enabled else '적용 조건: AVWAP\n') +
                    'Harmonics 새 상승 패턴 확정 포함 · 앱과 텔레그램은 같은 알림 대상 기준을 사용합니다.')
-    if laser_hold:summary+='\nLaser 지표 판정 보류: '+', '.join(sorted(laser_hold))+' · 신호 없음이 아니며 자동 재조회합니다.'
     deliver([(summary_key, summary)], DATA / 'delivery.sqlite3', send, allowed=control_store.notifications_enabled if control else None)
     with closing(sqlite3.connect(DATA / 'delivery.sqlite3')) as db:
         if db.execute('SELECT status FROM deliveries WHERE event_key=?', (summary_key,)).fetchone()[0] != 'sent':
@@ -135,9 +126,9 @@ def work():
             raise
         except Exception as error:
             print('Stage 추적 알림 보류:', str(error), flush=True)
-    if not failed and not laser_hold:
+    if not failed:
         state.update(completed_session=session, completed_rules=rule_revision, notifications_sent=True, completed_utc=datetime.now(timezone.utc).isoformat(), tickers=watchlist['tickers'])
-    state.update(last_checked_session=session, last_checked_utc=now.isoformat(), failed_tickers=dict(failed,**laser_hold))
+    state.update(last_checked_session=session, last_checked_utc=now.isoformat(), failed_tickers=dict(failed))
     tmp = state_path.with_suffix('.tmp');tmp.write_text(json.dumps(state, ensure_ascii=False, indent=2));tmp.replace(state_path)
     print('일부 보류:' if failed else '검사 완료:', session, ', '.join(sorted(failed)), flush=True)
 

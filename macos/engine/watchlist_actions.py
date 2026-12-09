@@ -44,7 +44,6 @@ def execute(action,value,root):
         if action=='manual-scan':
             from scan_watchlist import run,verify_chart_cache
             from notify_signals import messages
-            from laser_signals import messages as laser_messages
             from harmonic_signals import messages as harmonic_messages
             from notification_policy import eligible
             report=run({'tickers':tickers},root/'data/watchlist',True,through_session=day)
@@ -56,11 +55,10 @@ def execute(action,value,root):
             report['results']=valid
             config=json.loads((root/'discount_config.json').read_text())
             items=messages(report,day,calendar_checked=True,discount_enabled=config.get('delivery_enabled',False))
-            items+=laser_messages(report,day,json.loads((root/'laser_config.json').read_text()))
             items+=harmonic_messages(report,day);items=eligible(items)
             save_manual(root,report,items,day)
             signals={k.split('|')[0] for k,_ in items}
-            details='\n'.join(r['ticker']+(' · 신호 있음' if r['ticker'] in signals else ' · 신규 알림 조건 미충족')+' / Swing '+str(r.get('event','미확인'))+' / Laser '+str(r.get('laser',{}).get('status','미확인')) for r in valid)
+            details='\n'.join(r['ticker']+(' · 신호 있음' if r['ticker'] in signals else ' · 신규 알림 조건 미충족')+' / Swing '+str(r.get('event','미확인')) for r in valid)
             errors='\n'.join(k+': '+v for k,v in report['errors'].items())
             return {'ok':True,'partial':bool(report['errors']),'message':f'{day} 마감 · 정상 {len(valid)}/{len(tickers)}종목 · 신호 {len(set(k.split("|")[0] for k,_ in items))}종목\n중앙 화면의 재분석에서 확인하세요. 텔레그램 미발송.\n'+details+('\n보류\n'+errors if errors else '')}
         if action=='performance-register':
