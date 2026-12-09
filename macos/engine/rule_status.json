@@ -1,0 +1,15 @@
+{
+  "status": "REVIEW_ONLY_ALERTS_AUTHORIZED",
+  "reason": "사용자가 예시 검토 후 검토용 알림 자동화를 승인함. ATR14·상하2배 등 임시값과 데이터 공급자 일치 검증은 미완료.",
+  "new_evaluation": "vwap-relabel80-v2",
+  "confirmed_user_example": {
+    "ticker": "APH",
+    "date": "2026-10-19",
+    "judgment": "매수 신호"
+  },
+  "indicator_calculation_status": "기존 공급자 간 부분 비교 결과 유지; 매수 규칙 검증과 별개",
+  "old_results": "보존하되 규칙 확정이나 운영 근거로 사용하지 않음",
+  "draft_version": "atr-lifecycle-draft-v4",
+  "atr_lifecycle": "enabled in research; exits clear both watch and recovery memory",
+  "delivery_scope": "의심 및 매수 후보 검토용 알림만; 실거래 주문 없음"
+}
