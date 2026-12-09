@@ -119,7 +119,7 @@ def stage_view(bars, market_path=None, with_stats=False):
     market = market_regime_from(market_path) if market_path else None
     data = TickerData('LIVE', bars, market or {})
     items = []
-    best = {}
+    best, signals_by_episode = {}, {}
     signals = all_signals(data, 200)
     start = max(200, len(bars) - LOOKBACK)
     for sig in (x for x in signals if x['index'] >= start):
@@ -129,12 +129,17 @@ def stage_view(bars, market_path=None, with_stats=False):
         rank = (ep.outcome in ('watching', 'holding'), ep.outcome == 'holding', ep.stage if ep.outcome in ('watching', 'holding') else 0, ep.signal)
         if sig['strategy'] not in best or rank > best[sig['strategy']][0]:
             best[sig['strategy']] = (rank, ep)
+            signals_by_episode[id(ep)] = sig
     for _, ep in (best[k] for k in sorted(best)):
         row = {k: v for k, v in asdict(ep).items()
                if k in ('strategy', 'session', 'grade', 'outcome', 'stage', 'strong', 'stop', 't1', 't2', 'rr',
                         'entry_session', 'entry', 'max_entry', 'exit_session', 'ret', 'hold', 'exit_reason',
-                        'trigger', 'support_sources', 'target_sources')}
+                        'trigger', 'support_sources', 'target_sources', 'zone_low', 'zone_high')}
         row['status_text'] = describe(ep, data)
+        sig = signals_by_episode.get(id(ep), {})
+        row['reference'] = ({'AVWAP': sig.get('vwap')} if ep.strategy == 'Swing AVWAP' else
+                            {f"{ep.strategy} 상단": sig.get('top')} if ep.strategy.startswith('Discount') else
+                            {'PRZ': sig.get('prz_high')} if ep.strategy == 'Harmonics' else {})
         row['reaction_session'] = data.dates[ep.reaction] if ep.reaction is not None else None
         score, families = data.score(len(bars) - 1)
         row['score'], row['families'] = score, families
@@ -146,7 +151,11 @@ def stage_view(bars, market_path=None, with_stats=False):
     last = len(bars) - 1
     score, families = data.score(last)
     since = {d: last - i for i, d in enumerate(data.dates[-LOOKBACK - 5:], start=len(bars) - len(data.dates[-LOOKBACK - 5:]))}
+    closes = [b['close'] for b in bars]
+    trend_levels = {'EMA21': data.s['EMA21'][last], 'EMA50': data.s['EMA50'][last],
+                    'SMA200': sum(closes[-200:]) / 200 if len(closes) >= 200 else None}
     view = dict(status='valid', session=data.dates[-1], market_known=bool(market), items=items,
+                trend_levels=trend_levels,
                 grade=data.grade(last), score=score, families=families, sessions_since=since,
                 principles=PRINCIPLES, validation=VALIDATION, version=RULES['version'])
     if with_stats:
@@ -218,6 +227,52 @@ def _conditions(row, grade, session):
     return c
 
 
+BADGE = {'invalidated': '구조 무효', 'expired': '관찰 만료', 'missed': '추격 금지', 'entered': '청산 완료'}
+
+
+def _badge(row):
+    if row is None:
+        return '신호 대기'
+    out = row['outcome']
+    if out.startswith('stage2_fail'):
+        return '자리 미달'
+    if out == 'holding':
+        return '보유 관리'
+    if out == 'watching':
+        return '돌파 대기' if row.get('trigger') is not None else '지지 시험'
+    return BADGE.get(out, out)
+
+
+def _chart(view, row, active):
+    """Lines, the focus zone and the scenario the app draws over the price chart."""
+    levels = [dict(label=k, price=v, kind='trend') for k, v in (view.get('trend_levels') or {}).items()
+              if v is not None and k != 'EMA50']
+    zone = scenario = None
+    if row:
+        levels += [dict(label=k, price=v, kind='strategy') for k, v in (row.get('reference') or {}).items() if v]
+    if row and active and row.get('stop') is not None:
+        levels += [dict(label='손절', price=row['stop'], kind='stop'),
+                   dict(label='1차 목표', price=row['t1'], kind='target')]
+        if row.get('trigger') is not None:
+            levels.append(dict(label='돌파가', price=row['trigger'], kind='trigger'))
+        if row['outcome'] == 'holding':
+            levels.append(dict(label='진입', price=row['entry'], kind='entry'))
+        if row.get('zone_low') is not None:
+            zone = dict(low=row['zone_low'], high=row['zone_high'],
+                        label='지지 구간 · ' + ' · '.join(list(dict.fromkeys(row.get('support_sources') or []))[:3]))
+        if row['outcome'] == 'holding':
+            scenario = dict(kind='holding', success='1차 목표 도달', failure='손절선 이탈',
+                            stop=row['stop'], target=row['t1'], pivot=row['entry'])
+        elif row.get('trigger') is not None:
+            scenario = dict(kind='breakout', success=f"{_money(row['trigger'])} 돌파 → 4단계 진입",
+                            failure='반응 실패 · 손절선 아래 종가', stop=row['stop'], target=row['t1'], pivot=row['trigger'])
+        else:
+            scenario = dict(kind='reaction', success='지지 성공 · 반응 봉 → 3단계',
+                            failure='지지 실패 · 손절선 아래 종가', stop=row['stop'], target=row['t1'],
+                            pivot=row.get('zone_high') or row['stop'])
+    return dict(levels=levels, zone=zone, scenario=scenario)
+
+
 def app_document(view, strategy_id, close):
     """(stage, plan) dicts in the app's DecisionStage / DecisionPlan shape for one strategy."""
     name = STRATEGY_OF.get(strategy_id)
@@ -233,7 +288,8 @@ def app_document(view, strategy_id, close):
                      contact_session=None, invalidation_price=None, evidence={},
                      current_conditions={'0': dict(status='pass', reason=f'환경 {GRADE_TEXT.get(grade, grade)}'),
                                          '1': dict(status='fail', reason='Laser는 Stage v2 매수 신호에서 제외(검증에서 일관된 음수)')},
-                     focus='Laser는 Stage v2 매수 신호로 쓰지 않습니다',
+                     focus='Laser는 Stage v2 매수 신호로 쓰지 않습니다', badge='연구 제외',
+                     chart=_chart(view, None, False),
                      summary='Laser 제외 · 다른 전략을 선택해 단계를 확인하세요')
         return stage, hold_plan
     row = next((r for r in view.get('items', []) if r['strategy'] == name), None)
@@ -268,7 +324,7 @@ def app_document(view, strategy_id, close):
                  contact_session=row['session'] if row else None,
                  invalidation_price=row['stop'] if row and row.get('stop') else None,
                  current_conditions=cond, evidence=evidence, transitions=transitions,
-                 focus=focus, summary=summary)
+                 focus=focus, summary=summary, badge=_badge(row), chart=_chart(view, row, lifecycle == 'Active'))
     plan = hold_plan
     if row and row.get('stop') is not None and row.get('t1') is not None and lifecycle == 'Active':
         entry = row['entry'] if row['outcome'] == 'holding' else row['trigger'] if row.get('trigger') else close

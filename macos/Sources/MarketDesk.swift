@@ -332,7 +332,8 @@ struct DeskView: View {
                     .overlay(RoundedRectangle(cornerRadius:5).stroke(Color(hex:0x806F4B),lineWidth:1))
                 VStack(spacing:0){PaperRoll()
                 if decisionPreview {DecisionWorkspace(events:cards.filter{$0.scope=="live"}
-                    .sorted{a,b in a.session != b.session ? a.session>b.session:a.buy != b.buy ? a.buy:a.id<b.id},companies:model.data?.companyIntelligence?.companies ?? [])
+                    .sorted{a,b in a.session != b.session ? a.session>b.session:a.buy != b.buy ? a.buy:a.id<b.id},companies:model.data?.companyIntelligence?.companies ?? [],
+                    selectedDate:selectedDate,tickerFilter:selectedTicker)
                     .id((selectedDate ?? "all")+"|"+(selectedTicker ?? "all"))} else {center}
                 PaperRoll()}.frame(maxWidth:.infinity,maxHeight:.infinity)
                 if showWatchlist {watchlist.frame(width:245)}
