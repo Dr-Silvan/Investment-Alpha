@@ -67,3 +67,12 @@ class CloudArchiveTests(unittest.TestCase):
             archive(db,'관측 기록',legacy)
             with patch.object(cloud_archive,'LOCAL',local),patch.object(cloud_archive,'LEGACY_CLOUD',legacy):
                 self.assertTrue(restore_if_missing(root/'r.db','관측 기록',local))
+
+    def test_ledger_keeps_thirty_snapshots(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);db=root/'a.db'
+            with sqlite3.connect(db) as c:c.execute('CREATE TABLE test(v)')
+            for v in range(32):
+                with sqlite3.connect(db) as c:c.execute('INSERT INTO test VALUES (?)',(v,))
+                out=archive(db,'투자 장부',root/'archives')
+            self.assertEqual(len(list(Path(out['path']).glob('*.sqlite3.gz'))),30)

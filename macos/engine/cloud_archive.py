@@ -1,7 +1,7 @@
 """Immutable local snapshots under PulseDesk/archives; never copy an active SQLite WAL.
 
 All archives live in ~/Library/Application Support/PulseDesk/archives (user decision
-2026-12-09: no iCloud). Each record keeps only its newest KEEP snapshots.
+2026-12-09: no iCloud). Each record keeps only its newest KEEP snapshots (the ledger keeps 30).
 """
 from pathlib import Path
 from contextlib import closing
@@ -13,6 +13,8 @@ LOCAL=Path.home()/'Library/Application Support/PulseDesk/archives'
 LEGACY_CLOUD=Path.home()/'Library/Mobile Documents/com~apple~CloudDocs/주식 관측소/기록 보관'
 CLOUD=LOCAL  # kept for callers that import the old name
 KEEP=3
+# The ledger is tiny (~100 KB) and snapshots on every edit, so keep a longer history.
+KEEP_BY_NAME={'투자 장부':30}
 STRATEGY='전략 성과 기록'
 
 def _manifests(folder):
@@ -33,7 +35,8 @@ def prune(folder,keep=KEEP):
         manifest.unlink(missing_ok=True);removed+=1
     return removed
 
-def archive(db_path,name,cloud=LOCAL,keep=KEEP):
+def archive(db_path,name,cloud=LOCAL,keep=None):
+    if keep is None:keep=KEEP_BY_NAME.get(name,KEEP)
     db_path=Path(db_path);folder=Path(cloud)/name
     if not db_path.exists():return {'status':'empty'}
     folder.mkdir(parents=True,exist_ok=True)
