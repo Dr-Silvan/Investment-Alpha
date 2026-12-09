@@ -1,58 +1,20 @@
 import SwiftUI
-import AppKit
 
-private struct StageSample:Decodable {
-    let stage:Int;let config_hash:String;let policy:String;let record:PerformanceRecord
-    enum CodingKeys:String,CodingKey {case stage,config_hash,policy}
-    init(from decoder:Decoder)throws {
-        let c=try decoder.container(keyedBy:CodingKeys.self)
-        stage=try c.decode(Int.self,forKey:.stage);config_hash=try c.decode(String.self,forKey:.config_hash);policy=try c.decode(String.self,forKey:.policy)
-        record=try PerformanceRecord(from:decoder)
-    }
+// Stage v2 per-stage outcome rates (edge_lab.stage_stats). Research display only.
+struct StageStatCell:Decodable {let n:Int;let win:Double?;let mean:Double?;let gain:Double?;let draw:Double?}
+/// strategy → stage "0"…"5" → holding days "2"/"10"/"20" (stage 5: "rule")
+typealias StageStatTable=[String:[String:[String:StageStatCell]]]
+struct StageV2Ticker:Decodable {let start:String;let end:String;let stats:StageStatTable}
+struct StageV2Universe:Decodable {let universe:String;let tickers:Int;let start:String;let end:String;let stats:StageStatTable}
+enum StageV2Bundle {
+    static let universe:StageV2Universe? = {
+        guard let url=Bundle.main.url(forResource:"stage_v2_sp500",withExtension:"json"),let data=try? Data(contentsOf:url) else {return nil}
+        return try? JSONDecoder().decode(StageV2Universe.self,from:data)
+    }()
 }
-private struct StageRuleset:Decodable {let id:String}
-private struct StageReport:Decodable {
-    let ruleset:StageRuleset
-    let version:String;let generated:String;let note:String;let coverage:String;let records:[StageSample];let errors:[String:String]
-}
-@MainActor final class StageReportJob:ObservableObject {
-    static let shared=StageReportJob()
-    @Published var running=false
-    @Published var message=""
-    static var output:URL {FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/PulseDesk/research/stage-performance")}
-    func start() {
-        guard !running else{return};running=true;message="Stage별 과거 사례 계산 중…"
-        let runtime=FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/PulseDesk/engine")
-        guard let script=Bundle.main.url(forResource:"stage_report",withExtension:"py") else {running=false;message="보고서 실행 파일이 없습니다.";return}
-        let output=Self.output
-        Task {
-            let result=await Task.detached(priority:.utility) { ()->String in
-                let p=Process(),pipe=Pipe();p.executableURL=runtime.appendingPathComponent(".venv/bin/python")
-                p.arguments=["-B",script.path,runtime.path,output.path];p.standardOutput=pipe;p.standardError=pipe
-                do {try p.run();let data=pipe.fileHandleForReading.readDataToEndOfFile();p.waitUntilExit();return (p.terminationStatus==0 ? "":"작성 실패 · ")+(String(data:data,encoding:.utf8) ?? "결과 없음")}
-                catch{return error.localizedDescription}
-            }.value
-            message=result;running=false
-        }
-    }
-}
-struct StageReportControls:View {
-    @ObservedObject private var job=StageReportJob.shared
-    var body:some View {
-        VStack(alignment:.leading,spacing:10) {
-            Text("현재 Stage별 전략 성과").font(.headline)
-            Text("원본 감지 기록과 같은 전략·Stage의 과거 사례를 계산합니다. 작성할 때마다 현재 Stage 규칙으로 다시 계산하며 이전 보고서는 보존합니다.").font(.callout)
-            HStack {
-                Button(job.running ? "보고서 작성 중…":"보고서 작성") {job.start()}.disabled(job.running)
-                Button("Stage 보고서 열기") {NSWorkspace.shared.open(StageReportJob.output.appendingPathComponent("REPORT.md"))}.disabled(!FileManager.default.fileExists(atPath:StageReportJob.output.appendingPathComponent("REPORT.md").path))
-                if job.running {ProgressView().controlSize(.small)}
-            }
-            if !job.message.isEmpty {Text(job.message).font(.caption).textSelection(.enabled)}
-        }.padding(18).frame(maxWidth:.infinity,alignment:.leading).background(Desk.sheet).cornerRadius(10)
-    }
-}
+
 struct StageInformationButtons:View {
-    let symbol:String;let session:String;let strategy:String;let stage:Int;let configHash:String;let ruleset:String;let company:CompanyItem?
+    let symbol:String;let strategy:String;let stage:Int;let ticker:StageV2Ticker?;let company:CompanyItem?
     @StateObject private var presentation=SignalInfoPresentation()
     var body:some View {
         HStack(spacing:8) {
@@ -66,55 +28,79 @@ struct StageInformationButtons:View {
     }
     var popup:some View {
         VStack(alignment:.leading,spacing:0) {
-            HStack {Text(presentation.target == .company ? "기업 정보":"전략 성과 · Stage \(stage)").font(.headline);Spacer();Button {presentation.close()} label:{Image(systemName:"xmark")}.buttonStyle(.plain).accessibilityLabel("닫기")}.padding(14)
+            HStack {Text(presentation.target == .company ? "기업 정보":"전략 성과").font(.headline);Spacer();Button {presentation.close()} label:{Image(systemName:"xmark")}.buttonStyle(.plain).accessibilityLabel("닫기")}.padding(14)
             ScrollView {
                 if presentation.target == .company {CompanySignalContent(symbol:symbol,company:company,detailed:presentation.pinned)}
-                else {StagePerformancePanel(symbol:symbol,session:session,strategy:strategy,stage:stage,configHash:configHash,ruleset:ruleset)}
+                else {StagePerformancePanel(symbol:symbol,strategy:strategy,current:stage,ticker:ticker)}
             }.frame(maxHeight:min(650,presentation.availableHeight-50)).fixedSize(horizontal:false,vertical:true)
         }.frame(width:510).background(Desk.sheet).foregroundStyle(Desk.ink)
             .onHover{if $0 {presentation.enterContent()} else {presentation.leave()}}
     }
 }
+
 private struct StagePerformancePanel:View {
-    let symbol:String;let session:String;let strategy:String;let stage:Int;let configHash:String;let ruleset:String
-    @State private var report:StageReport?
-    @State private var error=""
-    @State private var days=10
-    @ObservedObject private var job=StageReportJob.shared
-    var rows:[PerformanceRecord] {
-        (report?.records ?? []).filter{$0.stage==stage && $0.config_hash==configHash && $0.record.strategy==strategy && $0.record.days==days && $0.record.session<session}.map{sample in
-            let r=sample.record
-            // Never expose an outcome unavailable on the displayed analysis date.
-            if let exit=r.exitDate,exit<=session {return r}
-            return PerformanceRecord(id:r.id,ticker:r.ticker,session:r.session,strategy:r.strategy,layer:r.layer,kind:r.kind,cohort:r.cohort,
-                rule:r.rule,days:r.days,status:"pending",features:r.features,returnValue:nil,maxGain:nil,maxLoss:nil,excess:nil,provenance:r.provenance,
-                entryDate:r.entryDate,entryPrice:r.entryPrice,exitDate:nil,entryMethod:r.entryMethod,reason:r.reason,episodeEnd:r.episodeEnd)
-        }
+    let symbol:String;let strategy:String;let current:Int;let ticker:StageV2Ticker?
+    @State private var stage:Int
+    @State private var days=20
+    init(symbol:String,strategy:String,current:Int,ticker:StageV2Ticker?) {
+        self.symbol=symbol;self.strategy=strategy;self.current=current;self.ticker=ticker;_stage=State(initialValue:current)
+    }
+    static let names=["0 · 환경","1 · 신호","2 · 자리·손익비","3 · 반응 봉","4 · 진입","5 · 관리"]
+    static let meaning=[
+        "기준선 · 모든 거래일에 다음 날 시가로 샀을 때",
+        "매수 후보 신호 다음 날 시가로 샀을 때",
+        "자리·손익비 2:1을 통과한 신호, 다음 날 시가로 샀을 때",
+        "반응 봉이 확인된 뒤 다음 날 시가로 샀을 때",
+        "반응 봉 고가 돌파로 실제 진입한 가격에서",
+        "진입 후 손절선 또는 20거래일 보유로 청산한 결과"]
+    func cell(_ table:StageStatTable?,_ s:Int)->StageStatCell? {table?[strategy]?[String(s)]?[s==5 ? "rule":String(days)]}
+    func pct(_ x:Double?,signed:Bool=false)->String {x.map{String(format:signed ? "%+.2f%%":"%.1f%%",$0*100)} ?? "—"}
+    func metric(_ title:String,_ value:String,_ color:Color=Desk.ink)->some View {
+        VStack(alignment:.leading,spacing:4) {Text(title).font(.caption);Text(value).font(.system(size:20,weight:.bold)).foregroundStyle(color)}.frame(maxWidth:.infinity,alignment:.leading)
+    }
+    func card(_ title:String,_ period:String,_ table:StageStatTable?)->some View {
+        let c=cell(table,stage),base=stage==0 || stage==5 ? nil:cell(table,0)
+        return VStack(alignment:.leading,spacing:12) {
+            HStack {Text(title).font(.headline);Spacer();Text("\(c?.n ?? 0)건").font(.caption)}
+            Text(period).font(.caption)
+            HStack {metric("성공률",pct(c?.win));metric("평균 수익률",pct(c?.mean,signed:true),(c?.mean ?? 0)>=0 ? Desk.green:Desk.red)}
+            if (c?.n ?? 0)==0 {Label("이 단계에 도달한 사례 없음",systemImage:"info.circle").font(.caption)}
+            else if (c?.n ?? 0)<30 {Label("표본 적음 · 30건 미만",systemImage:"info.circle").font(.caption).foregroundStyle(Desk.yellow)}
+            if let base,let w=base.win,let win=c?.win {
+                Text("모든 거래일 기준선 성공률 \(pct(w)) 대비 \(String(format:"%+.1f",(win-w)*100))%p").font(.caption)
+                    .foregroundStyle(win>=w ? Desk.green:Desk.red)
+            }
+            Divider()
+            HStack {metric("평균 최대 하락",pct(c?.draw,signed:true),Desk.red);metric("평균 최대 상승",pct(c?.gain,signed:true),Desk.green)}
+        }.padding(16).frame(maxWidth:.infinity,alignment:.leading).background(Desk.sheet.opacity(0.75),in:RoundedRectangle(cornerRadius:12)).overlay(RoundedRectangle(cornerRadius:12).stroke(Desk.line.opacity(0.6)))
     }
     var body:some View {
-        let summary=PerformanceSummary(asof:session,activated:"",note:"",records:rows)
-        let cards=PerformancePanel(summary:summary,symbol:symbol,compact:true)
         VStack(alignment:.leading,spacing:14) {
-            Text("\(strategy) · 현재 Stage \(stage)").font(.title3.bold())
-            Text("\(session)까지 결과가 확인된 동일 전략·동일 Stage 사례").font(.caption).foregroundStyle(Desk.muted)
-            Picker("평가 기간",selection:$days) {ForEach([2,10,20,21],id:\.self){Text("\($0)거래일").tag($0)}}.pickerStyle(.segmented)
-            cards.comparisonCard("이 종목 · \(symbol)",PerformanceStats(rows:rows.filter{$0.ticker==symbol}))
-            cards.comparisonCard("전체 종목 · \(Set(rows.map(\.ticker)).count)종목",PerformanceStats(rows:rows))
-            Text("평가 대기 \(rows.filter{$0.status != "complete"}.count)건 · 다른 Stage 성과는 포함하지 않습니다.").font(.caption)
-            if let report {
-                Text(report.note).font(.caption).foregroundStyle(Desk.muted)
-                DisclosureGroup("집계 범위") {Text(report.coverage+"\n작성: "+report.generated+" · 제외/오류 \(report.errors.count)종목").font(.caption)}
-            } else {Text(error.isEmpty ? "성과 보고서를 읽는 중…":error).font(.callout).foregroundStyle(Desk.yellow)}
-            Text("III · 전략 연구의 ‘보고서 작성’으로 갱신합니다.").font(.caption)
-        }.padding(16).task(id:job.running) {
-            guard !job.running else{return}
-            let url=StageReportJob.output.appendingPathComponent("stage-performance.json")
-            let data=await Task.detached(priority:.utility){try? Data(contentsOf:url)}.value
-            if let data,let loaded=try? JSONDecoder().decode(StageReport.self,from:data),loaded.version=="stage-performance-v1" {
-                if loaded.ruleset.id==ruleset {report=loaded;error=""}
-                else {report=nil;error="Stage 규칙이 변경되었습니다. 현재 규칙으로 보고서를 다시 작성해 주세요."}
+            Text(strategy).font(.title3.bold())
+            HStack(spacing:10) {
+                Menu {
+                    ForEach(0..<6,id:\.self) {s in
+                        Button {stage=s} label:{s==current ? Label("Stage "+Self.names[s]+" (현재)",systemImage:"checkmark"):Label("Stage "+Self.names[s],systemImage:"circle")}
+                    }
+                } label:{
+                    HStack(spacing:6) {Text("Stage "+Self.names[stage]).font(.headline);Image(systemName:"chevron.down").font(.caption)}
+                }.menuStyle(.borderlessButton).fixedSize().padding(.horizontal,10).padding(.vertical,6)
+                    .background(Desk.yellow.opacity(0.12),in:RoundedRectangle(cornerRadius:8))
+                if stage==current {Text("현재 단계").font(.caption).foregroundStyle(Desk.yellow)}
+                else {Button("현재 단계로") {stage=current}.buttonStyle(.borderless).font(.caption)}
             }
-            else {report=nil;error="Stage별 성과 보고서가 아직 없습니다. III에서 보고서를 작성해 주세요."}
-        }
+            Text(Self.meaning[stage]).font(.callout)
+            if stage<5 {Picker("보유 기간",selection:$days) {ForEach([2,10,20],id:\.self){Text("\($0)거래일").tag($0)}}.pickerStyle(.segmented)}
+            if strategy.hasPrefix("Laser") {
+                Text("Laser는 Stage v2 매수 신호에서 제외되어 단계별 성과를 집계하지 않습니다.").foregroundStyle(Desk.yellow)
+            } else {
+                if let u=StageV2Bundle.universe {card("S&P 500 · 10년 · \(u.tickers)종목","\(u.start) ~ \(u.end)",u.stats)}
+                else {Text("S&P 500 집계 파일을 찾지 못했습니다.").foregroundStyle(Desk.yellow)}
+                if let t=ticker {card("이 종목 · \(symbol)","\(t.start) ~ \(t.end) · 분석 기준일까지 저장 일봉",t.stats)}
+                else {Text("이 종목의 단계별 성과를 계산하지 못했습니다.").foregroundStyle(Desk.yellow)}
+            }
+            Text("성공률은 매수·매도 각 0.1% 비용을 뺀 수익이 0보다 큰 비율입니다. 같은 종목의 반복 신호가 겹쳐 있어 검증 결과가 아니라 과거 기술 통계이며, S&P 500 · S&P 400 최종 판정에서 검증을 통과한 전략은 없습니다.")
+                .font(.caption).fixedSize(horizontal:false,vertical:true)
+        }.padding(16)
     }
 }

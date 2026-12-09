@@ -1,0 +1,67 @@
+import json
+import unittest
+from pathlib import Path
+
+from edge_lab.live import STRATEGY_OF, app_document, stage_view
+from edge_lab.stage_stats import HORIZONS, hold
+
+HISTORY = Path(__file__).parent / 'fixtures/primary_baseline_v1/history'
+
+
+def bars(ticker):
+    return json.loads((HISTORY / f'{ticker}.json').read_text())['bars']
+
+
+class HoldTests(unittest.TestCase):
+    def test_hold_return_and_excursions(self):
+        rows = [dict(date=str(i), open=10, high=h, low=l, close=c, volume=1)
+                for i, (h, l, c) in enumerate([(10, 10, 10), (11, 9, 10), (12, 8, 11)])]
+        ret, gain, draw = hold(rows, 1, 10.0, 1, cost_bps=0)
+        self.assertAlmostEqual(ret, 0.1)
+        self.assertAlmostEqual(gain, 0.2)
+        self.assertAlmostEqual(draw, -0.2)
+        self.assertIsNone(hold(rows, 1, 10.0, 2))  # window not finished
+
+
+class LiveViewTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.bars = bars('AMZN')
+        cls.view = stage_view(cls.bars, with_stats=True)
+
+    def test_documents_for_every_strategy(self):
+        close = self.bars[-1]['close']
+        for sid in list(STRATEGY_OF) + ['laser']:
+            stage, plan = app_document(self.view, sid, close)
+            json.dumps([stage, plan], allow_nan=False)
+            self.assertIn(stage['stage'], range(6))
+            self.assertEqual(stage['version'], 'stage-v2')
+            self.assertEqual(set(stage['current_conditions']) >= {'0', '1'}, True)
+            if plan['status'] == 'valid':
+                self.assertEqual(stage['lifecycle'], 'Active')
+                self.assertLess(plan['stop'], plan['target'])
+        stage, plan = app_document(self.view, 'laser', close)
+        self.assertEqual((stage['stage'], plan['status']), (0, 'unavailable'))
+
+    def test_view_uses_only_supplied_bars(self):
+        cut = self.bars[:-300]
+        view = stage_view(cut)
+        self.assertEqual(view['session'], cut[-1]['date'])
+        self.assertEqual(view['stats']['end'] if 'stats' in view else cut[-1]['date'], cut[-1]['date'])
+        for row in view['items']:
+            self.assertLessEqual(row['session'], cut[-1]['date'])
+
+    def test_stats_funnel_shrinks(self):
+        stats = self.view['stats']['stats']
+        for strategy, stages in stats.items():
+            for d in map(str, HORIZONS):
+                counts = [stages.get(str(k), {}).get(d, {}).get('n', 0) for k in range(1, 5)]
+                self.assertEqual(counts, sorted(counts, reverse=True), (strategy, d, counts))
+                for k in range(5):
+                    cell = stages.get(str(k), {}).get(d)
+                    if cell and cell['n']:
+                        self.assertTrue(0 <= cell['win'] <= 1)
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -43,6 +43,8 @@ class Episode:
     t2: float = None
     rr: float = None
     reaction: int = None
+    trigger: float = None
+    deadline: int = None
     entry_index: int = None
     entry_session: str = None
     entry: float = None
@@ -245,8 +247,13 @@ def is_reaction(data, signal, plan, d, signal_rsi, rules=RULES):
     return True
 
 
-def run_episode(data, signal, rules=RULES):
-    """Stages 1-4 for one buy candidate on session index i, then management."""
+def run_episode(data, signal, rules=RULES, live=False):
+    """Stages 1-4 for one buy candidate on session index i, then management.
+
+    live=True evaluates up to the last available session instead of requiring the
+    full reaction window: an unfinished episode ends as 'watching' (stage 2 or 3,
+    with the trigger price when one is set) and an open trade as 'holding'.
+    """
     i = signal['index']
     ep = Episode(data.ticker, signal['strategy'], i, data.dates[i], grade=data.grade(i))
     plan, why = locate(data, signal, i, rules)
@@ -261,8 +268,9 @@ def run_episode(data, signal, rules=RULES):
     ep.support_sources, ep.target_sources = plan['support_sources'], plan['target_sources']
     ep.max_entry = (plan['t1'] + 2 * plan['stop']) / 3
     signal_rsi = data.rsi(i)
-    last = min(len(data.bars) - 1, i + rules['reaction_window'])
-    if last < i + rules['reaction_window']:
+    window_end = i + rules['reaction_window']
+    last = min(len(data.bars) - 1, window_end)
+    if last < window_end and not live:
         ep.outcome = 'incomplete'
         return ep
     trigger = deadline = None
@@ -279,6 +287,8 @@ def run_episode(data, signal, rules=RULES):
                 ep.entry_index, ep.entry_session, ep.entry = d, data.dates[d], price
                 ep.outcome = 'entered'
                 manage(data, ep, rules)
+                if live and ep.outcome == 'open_at_end':
+                    ep.outcome = 'holding'
                 return ep
             if d >= deadline:
                 trigger = None
@@ -290,10 +300,11 @@ def run_episode(data, signal, rules=RULES):
             ep.stage = 3
             ep.reaction = d
             trigger = b['high']
-            deadline = min(d + rules['trigger_window'], last)
+            deadline = min(d + rules['trigger_window'], window_end)
             if deadline == d:
                 trigger = None
-    ep.outcome = 'expired'
+    ep.trigger, ep.deadline = trigger, deadline if trigger is not None else None
+    ep.outcome = 'watching' if last < window_end else 'expired'
     return ep
 
 

@@ -82,3 +82,13 @@ python -m edge_lab.stage_study --replay /tmp/replay --market /tmp/spy/SPY.json  
 - 결과: `stages.md`(깔때기, 진입 거래 성적, 기다린 값어치, 조건 빼보기, 점수·계열·환경 등급별), `stages.json`, `episodes.jsonl`.
 - 판정(진입 거래): 독립 구간 10 미만이면 표본 부족, 95% 구간 하한 > 0 이고 양(+)인 해 60% 이상이면 검증 통과.
 - 조건 빼보기와 계열별 표는 탐색용입니다. 최종 판정은 규칙을 확정한 뒤 처음 보는 종목군으로 한 번만 합니다.
+
+## App view (stage-v2 in the analysis document)
+
+- `live.py`: `stage_view(bars, market_path, with_stats)` runs every buy candidate of the last
+  ~35 sessions through `run_episode(..., live=True)` and keeps, per strategy, the most advanced
+  live episode (`watching` / `holding`) or else the latest finished one. `app_document()` turns it
+  into the app's stage/plan JSON. `Resources/decision_data.py` calls it for every strategy document.
+- `stage_stats.py`: per-stage outcome rates (stage 0 baseline … stage 5 managed result) for
+  2/10/20-session holds. The bundled S&P 500 table is `macos/Resources/stage_v2_sp500.json`
+  (499 tickers, 2016-12-09 ~ 2026-12-08).

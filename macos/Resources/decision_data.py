@@ -42,6 +42,18 @@ try:
     if event_id:
         from decision_support.selection import select_event_document
         select_event_document(rows[-1],event_id)
+    # Stage v2 (edge_lab) replaces the earlier research stage and plan in every strategy document.
+    item=rows[-1]
+    try:
+        from edge_lab.live import stage_view,app_document
+        spy=runtime/'data/watchlist/history/SPY.json'
+        view=stage_view([dict(date=b.date,open=b.open,high=b.high,low=b.low,close=b.close,volume=b.volume) for b in bars],
+                        spy if spy.exists() else None,with_stats=True)
+        for doc in [item]+item.get('strategy_documents',[]):
+            doc['stage'],doc['plan']=app_document(view,doc['source_strategy']['strategy_id'],bars[-1].close)
+        item['stage_v2_stats']=view.get('stats')
+    except Exception as e:
+        item['stage_v2_error']=f'Stage v2 계산 실패 · {type(e).__name__}: {e}'
     from market_calendar import calendar,DELAY
     now=datetime.now(timezone.utc);cal=calendar(now)
     completed=[s for s in cal.sessions_in_range((now-timedelta(days=10)).date().isoformat(),now.date().isoformat()) if cal.session_close(s).to_pydatetime()+DELAY<=now]

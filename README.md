@@ -75,24 +75,18 @@ Portfolio Heat의 현재 평가액 기준 계산과 손절 미등록 위험 분�
 
 ### III · 전략 연구
 
-기존 기회·위험 모델 연구와 별개로 **현재 Stage별 전략 성과 → 보고서 작성**을 추가했습니다.
+기존 기회·위험 모델 연구 화면을 제공합니다. (이전 버전의 ‘Stage별 전략 성과 보고서’는 Stage v2로 교체되며 삭제했습니다.)
 
-1. 저장된 일봉과 원본 감지 기록을 읽습니다. 새 가격 다운로드·신호 발송·주문은 하지 않습니다.
-2. 버튼을 누른 시점의 분석 코드와 설정으로 과거를 다시 재현합니다. LLM/API 토큰을 사용하지 않습니다.
-3. 원본 이벤트에 연결된 회차에서 **실제 관측된 정확한 Stage의 최초 발생**을 기록합니다. 1에서 3으로 건너뛰었다고 2의 표본을 만들지 않습니다.
-4. 같은 회차·같은 Stage는 한 번만 모집합니다. 서로 다른 Stage는 다른 집계이며 표본 간 상관이 있습니다.
-5. 다음 거래일 시가 진입, 2/10/20/21거래일 뒤 종가 평가, 매수·매도 각각 0.10% 비용을 적용합니다. 이는 체결 연구 가정이며 실제 주문이 아닙니다. 배당은 제외합니다.
-6. 화면 기준일 이후 종료되는 성과는 평가 대기로 처리합니다. 현재 화면의 신호 당일을 포함한 이후 새 관측 사례도 과거 성과에서 제외합니다.
-7. 분석 모듈·운영 지표 모듈의 내용 해시와 설정 해시로 규칙 ID를 만듭니다. 수동 버전 번호를 올리지 않아도 규칙 코드/설정 변경을 감지합니다.
-8. 화면 규칙과 보고서 규칙이 다르면 수치를 표시하지 않고 재작성을 안내합니다. 다시 작성하면 현재 규칙 결과로 교체하고 이전 결과는 규칙 ID별 보관본에 남깁니다.
+### 분석 문서의 Stage (v2)
 
-보고서 위치: `~/Library/Application Support/PulseDesk/research/stage-performance/`
+분석 문서의 ‘반전 확인 진행 상황’은 `edge_lab` Stage v2 규칙으로 계산합니다(0 환경 · 1 신호 · 2 자리·손익비 · 3 반응 봉 · 4 진입 · 5 손절 또는 20거래일 관리). 규칙과 검증 결과는 [`macos/engine/edge_lab/README.md`](macos/engine/edge_lab/README.md)를 보세요. S&P 500 개발 구간과 S&P 400 최종 판정에서 검증을 통과한 전략은 없으므로 연구용 표시입니다.
 
-- `stage-performance.json`: 말풍선이 읽는 최신 보고서와 평가 행, 규칙 지문, 입력 해시, 오류 목록.
-- `REPORT.md`: 집계 방법과 처리 범위 요약.
-- `archive/<규칙 ID>/<작성 시각>.json`: 이전 결과 보관. 다른 규칙의 표본을 합치지 않습니다.
+**전략 성과** 말풍선은 단계 선택 상자(기본값: 현재 단계)와 두 카드를 보여 줍니다.
 
-현재 성과는 **저장된 감지 기록 연결 사례의 기술통계**입니다. 전 종목의 모든 과거 신호를 완전 복원한 표본 외 검증이 아닙니다. 특히 Laser/Harmonics는 제공된 원본 기록 날짜의 Stage만 평가하고 미기록일 전이를 보간하지 않습니다. 승률은 이 가정에서 비용 차감 후 양수 수익의 비율이며 미래 상승 확률이 아닙니다. 실제 계좌의 체결·세금·유동성·갭 위험까지 재현하지 않습니다.
+- S&P 500 · 10년: 앱에 함께 들어 있는 `Resources/stage_v2_sp500.json` (`python -m edge_lab.stage_stats HISTORY --market SPY.json --out ...`로 생성).
+- 이 종목: 분석 기준일까지 저장된 일봉으로 그 자리에서 계산합니다.
+
+각 단계의 성과는 그 단계에 도달한 시점부터 잽니다(0은 모든 거래일 기준선, 1·2는 신호 다음 날 시가, 3은 반응 봉 다음 날 시가, 4는 실제 진입가, 5는 관리 규칙 청산). 성공률은 편도 0.1% 비용 차감 후 수익이 0보다 큰 비율입니다. 반복 신호가 겹쳐 있어 기술 통계이며 검증이 아닙니다.
 
 ### IV · 기업 정보
 
@@ -103,8 +97,8 @@ Portfolio Heat의 현재 평가액 기준 계산과 손절 미등록 위험 분�
 | 기능 | 파일 |
 |---|---|
 | 앱 진입·관측 연대기·감지 이벤트 필터 | [`macos/Sources/MarketDesk.swift`](macos/Sources/MarketDesk.swift) |
-| 한 신호씩 읽는 문서·Stage·차트·계획 | [`DecisionDocument.swift`](macos/Sources/DecisionDocument.swift) |
-| Stage 성과 말풍선·보고서 버튼·백그라운드 작업 | [`StagePerformance.swift`](macos/Sources/StagePerformance.swift) |
+| 한 신호씩 읽는 문서·Stage v2·차트·계획 | [`DecisionDocument.swift`](macos/Sources/DecisionDocument.swift) |
+| Stage v2 단계별 성과 말풍선 | [`StagePerformance.swift`](macos/Sources/StagePerformance.swift) |
 | 기업 설명·공용 말풍선 위치/내용 | [`SignalInformation.swift`](macos/Sources/SignalInformation.swift) |
 | 호버 지연·고정·닫기 상태 | [`SignalInfoPresentation.swift`](macos/Sources/SignalInfoPresentation.swift) |
 | 기존 성과 계산·비교 카드 | [`PerformanceData.swift`](macos/Sources/PerformanceData.swift), [`PerformanceViews.swift`](macos/Sources/PerformanceViews.swift) |
@@ -112,7 +106,7 @@ Portfolio Heat의 현재 평가액 기준 계산과 손절 미등록 위험 분�
 | 양피지·잉크·목재 시각 요소 | [`DeskMaterials.swift`](macos/Sources/DeskMaterials.swift) |
 | 장부 연결 | [`InvestmentLedger.swift`](macos/Sources/InvestmentLedger.swift), 기존 `server.py` / `web/` |
 | 원본 자료를 읽어 문서 JSON 생성 | [`macos/Resources/decision_data.py`](macos/Resources/decision_data.py) |
-| Stage 보고서 전체 재계산·저장 | [`macos/Resources/stage_report.py`](macos/Resources/stage_report.py) |
+| Stage v2 실시간 단계·문서 변환·단계별 성과 | [`live.py`](macos/engine/edge_lab/live.py), [`stage_stats.py`](macos/engine/edge_lab/stage_stats.py) |
 | 원본 출력/이벤트 Adapter·기준점 군집 | [`adapter.py`](macos/engine/decision_support/adapter.py) |
 | 과거 재현과 전략별 문서 조립 | [`analyzer.py`](macos/engine/decision_support/analyzer.py) |
 | 관찰 회차·Stage 전이·가격 후보 | [`overlay.py`](macos/engine/decision_support/overlay.py) |
