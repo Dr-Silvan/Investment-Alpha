@@ -57,7 +57,9 @@ struct StageChartView:View {
         return []
     }
     func bandText(_ b:StageBand)->String {
-        (b.isPoint ? b.title+" "+money(b.low):b.title+" "+money(b.low)+"–"+money(b.high))+(b.families.isEmpty ? "":" · 근거 \(b.families.count)")
+        let range:String=b.isPoint ? money(b.low):money(b.low)+"–"+money(b.high)
+        let count:String=b.families.isEmpty ? "":" · 근거 \(b.families.count)"
+        return b.title+" "+range+count
     }
     func visible(_ b:StageBand)->Bool {b.kind=="support" ? showSupport:showResistance}
     var range:(Double,Double)? {
@@ -127,12 +129,20 @@ struct StageChartView:View {
             // Every label lives in the right-hand column; the price area stops before the widest one,
             // so no label box ever covers the chart.
             let shownBands=bands.filter{visible($0) && $0.high>=lo && $0.low<=hi}
-            var labels:[String]=shownBands.map{bandText($0)}+(chart?.levels ?? []).map{$0.label+" "+money($0.price)}
+            var labels:[String]=[]
+            for b in shownBands {labels.append(bandText(b))}
+            for l in chart?.levels ?? [] {labels.append(l.label+" "+money(l.price))}
             if let l=avwapLines.last?.points.last?.1 {labels.append("AVWAP "+money(l.value))}
-            if let s=scenario {labels+=["↗ "+s.success,"↘ "+s.failure]}
-            let widest=labels.map{ctx.resolve(Text($0).font(.system(size:13,weight:.bold))).measure(in:CGSize(width:500,height:40)).width+12}.max() ?? 0
+            if let s=scenario {labels.append("↗ "+s.success);labels.append("↘ "+s.failure)}
+            var widest:CGFloat=0
+            for t in labels {
+                let r:GraphicsContext.ResolvedText=ctx.resolve(Text(t).font(.system(size:13,weight:.bold)))
+                widest=max(widest,r.measure(in:CGSize(width:500,height:40)).width+12)
+            }
             let left:CGFloat=54,right=size.width-12
-            let split=min(size.width*(scenario != nil ? 0.62:0.94),right-widest-(scenario != nil ? 90:16))
+            let share:CGFloat=scenario != nil ? 0.62:0.94
+            let gutter:CGFloat=scenario != nil ? 90:16
+            let split:CGFloat=min(size.width*share,right-widest-gutter)
             func y(_ p:Double)->CGFloat {30+(hi-p)/(hi-lo)*(size.height-60)}
             func x(_ i:Int)->CGFloat {left+CGFloat(i)/CGFloat(points.count-1)*(split-left)}
             // Grid: price steps of 1·2·2.5·5×10^k chosen for about five lines, months on the time axis.
