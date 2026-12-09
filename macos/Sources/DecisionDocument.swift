@@ -38,7 +38,7 @@ let evidence:[String:DecisionStageEvidence]
 let transitions:[DecisionTransition]
 // Stage v2 (edge_lab) fields; absent only when the v2 calculation failed.
 let version:String?;let focus:String?;let summary:String?;let principles:[String]?;let validation:String?
-let strategy:String?;let grade:String?;let score:Int?}
+let strategy:String?;let grade:String?;let score:Int?;let badge:String?;let chart:StageChart?}
 private struct DecisionStageEvidence:Decodable {let session:String;let reason:String}
 private struct DecisionTransition:Decodable {let session:String;let reason:String}
 private struct DecisionCondition:Decodable {let status:String;let reason:String}
@@ -55,22 +55,55 @@ private struct DecisionChange:Decodable {let status:String;let delta:Double?;let
 struct DecisionWorkspace:View {
     let events:[Signal]
     var companies:[CompanyItem] = []
+    /// The day chosen in the timeline (nil = all days) and the ticker filter, so that
+    /// Stage v2 episodes still in progress are listed alongside the day's new signals.
+    var selectedDate:String? = nil
+    var tickerFilter:String? = nil
     @State private var index=0
     @State private var strategyIndex=0
     @State private var item:DecisionItem?
     @State private var error=""
     @State private var loading=false
-    private var selectedEvent:Signal? {events.isEmpty ? nil:events[min(index,events.count-1)]}
+    @State private var tracker:StageTrackerState?
+    @State private var summary:[String:SignalSummaryRow]=[:]
+    @State private var summarizing=false
+    @State private var showTable=false
+    @State private var cache:[String:DecisionItem]=[:]  // documents already read in this list
+    /// Day's signals plus still-tracked episodes, highest Stage first once the summary is in.
+    private var entries:[DeskEntry] {
+        let latest=tracker?.session ?? events.map(\.session).max() ?? ""
+        var list=events.map{DeskEntry(id:$0.id,ticker:$0.ticker,session:$0.session,eventID:$0.id,tracked:false,isNew:$0.session==latest)}
+        if let t=tracker,selectedDate==nil || selectedDate==t.session {
+            let today=Set(list.filter{$0.session==t.session}.map(\.ticker))
+            var added=Set<String>()
+            for item in t.tracked.values.sorted(by:{($0.stage,$0.ticker)>($1.stage,$1.ticker)})
+            where !today.contains(item.ticker) && !added.contains(item.ticker) && (tickerFilter==nil || item.ticker==tickerFilter) {
+                added.insert(item.ticker)
+                list.append(DeskEntry(id:"tracked|"+item.ticker,ticker:item.ticker,session:t.session,eventID:nil,tracked:true,isNew:item.first_seen==t.session))
+            }
+        }
+        let order=Dictionary(list.enumerated().map{($1.id,$0)},uniquingKeysWith:{a,_ in a})
+        return list.sorted {a,b in
+            let sa=summary[a.id]?.stage ?? -1,sb=summary[b.id]?.stage ?? -1
+            return sa != sb ? sa>sb:(order[a.id] ?? 0)<(order[b.id] ?? 0)
+        }
+    }
+    private var selectedEvent:DeskEntry? {let e=entries;return e.isEmpty ? nil:e[min(index,e.count-1)]}
     private var symbol:String {selectedEvent?.ticker ?? ""}
     func number(_ x:Double?)->String {x.map{String(format:"%.2f",$0)} ?? "—"}
     var body:some View {
         VStack(alignment:.leading,spacing:14) {
             HStack {
-                Text("감지 신호 분석").font(.headline)
+                Button {showTable=true} label:{Label("요약표",systemImage:"tablecells")}.font(.headline).disabled(entries.isEmpty)
+                if summarizing {ProgressView().controlSize(.small)}
+                if let e=selectedEvent,e.isNew {NewSticker()} else if selectedEvent?.tracked==true {Text("추적 중").font(.caption.bold()).foregroundStyle(Desk.green)}
                 Spacer()
                 Button("이전") {index=max(0,index-1)}.disabled(index==0 || loading)
-                Text("\(events.isEmpty ? 0:index+1) / \(events.count)").monospacedDigit()
-                Button("다음") {index=min(events.count-1,index+1)}.disabled(index>=events.count-1 || loading)
+                Text("\(entries.isEmpty ? 0:index+1) / \(entries.count)").monospacedDigit()
+                Button("다음") {index=min(entries.count-1,index+1)}.disabled(index>=entries.count-1 || loading)
+            }
+            .sheet(isPresented:$showTable) {
+                SignalSummaryTable(events:entries,summary:summary,companies:companies,loading:summarizing) {i in index=i}
             }
             if loading {ProgressView("\(symbol) 저장 일봉 재현 중…").frame(maxWidth:.infinity,maxHeight:.infinity)}
             else if !error.isEmpty {Text(error).foregroundStyle(Desk.red).frame(maxWidth:.infinity,maxHeight:.infinity)}
@@ -80,7 +113,7 @@ struct DecisionWorkspace:View {
                     VStack(alignment:.leading,spacing:22) {
                         HStack(alignment:.firstTextBaseline) {
                             Text(x.ticker).font(.system(size:34,weight:.bold))
-                            Text(location(x.stage.lifecycle)).font(.headline).padding(8).background(Desk.yellow.opacity(0.12)).cornerRadius(8)
+                            Text(x.stage.badge ?? location(x.stage.lifecycle)).font(.headline).padding(8).background(Desk.yellow.opacity(0.12)).cornerRadius(8)
                             StageInformationButtons(symbol:x.ticker,strategy:x.stage.strategy ?? x.source_strategy.name,stage:x.stage.stage,
                                 ticker:x.stage_v2_stats,company:companies.first{$0.ticker==x.ticker})
                                 .id(x.source_strategy.strategy_id+"|"+x.session+"|"+String(x.stage.stage))
@@ -143,9 +176,19 @@ struct DecisionWorkspace:View {
                         VStack(alignment:.leading,spacing:12) {
                             Text("지금 차트에서 확인할 것").font(.headline)
                             Text(focus(x)).font(.title2).bold()
-                            priceChart(x).frame(height:340)
-                            Text("실선: 관측 가격 · 색상 구간: 기존 전략 기준 군집").font(.callout).foregroundStyle(Desk.muted)
-                            scenarioExplanation(x)
+                            if x.stage.version != nil {
+                                StageChartView(points:x.chart.map{StageChartPoint(date:$0.date,close:$0.close)},
+                                               swings:x.general_swings.compactMap{s in s.label.map{StageChartSwing(label:$0,price:s.price,date:s.pivot_session)}},
+                                               chart:x.stage.chart,session:x.session)
+                                    .id(x.source_strategy.strategy_id+"|"+x.session)
+                                if let s=x.stage.chart?.scenario {
+                                    Text("↗ "+s.success+" · 목표 $"+number(s.target)).foregroundStyle(Desk.green)
+                                    Text("↘ "+s.failure+" · 손절 $"+number(s.stop)).foregroundStyle(Desk.red)
+                                } else {Text("시나리오 없음 · "+(x.stage.focus ?? "진행 중인 관찰 회차가 없습니다.")).foregroundStyle(Desk.yellow)}
+                            } else {
+                                priceChart(x).frame(height:340)
+                                scenarioExplanation(x)
+                            }
                         }
                         Divider()
                         Text("핵심 분석").font(.title3).bold()
@@ -203,6 +246,19 @@ struct DecisionWorkspace:View {
                 }.id(selectedEvent?.id)
             } else {Text("이 기간에 실제 감지된 신호가 없습니다.")}
         }.padding(20).background(Desk.paper).task(id:selectedEvent?.id){await load()}
+        .task(id:events.map(\.id).joined(separator:",")) {
+            tracker=await StageTrackerFile.load()
+            let all=entries
+            guard !all.isEmpty else {return}
+            summarizing=true
+            let result=await SignalSummaryJob.run(all)
+            guard !Task.isCancelled else {return}
+            let previous=selectedEvent?.id
+            summary=result;summarizing=false
+            // Keep the open document when the order changes.
+            // Start from the highest Stage unless the user already moved on; then keep their document.
+            if index != 0,let previous,let i=entries.firstIndex(where:{$0.id==previous}) {index=i}
+        }
     }
     private func metric(_ title:String,_ value:String)->some View {VStack(alignment:.leading,spacing:6){Text(title).font(.system(size:14,weight:.medium));Text(value).font(.system(size:20,weight:.bold))}.frame(maxWidth:.infinity,alignment:.leading)}
     private func location(_ s:String)->String { ["Unobserved":"감지 대기","Approaching":"접근 중","Touched":"접촉 확인","Active":"후속 반전 관찰","Expired":"관찰 만료","Invalidated":"구조 무효화"][s] ?? s }
@@ -332,9 +388,11 @@ struct DecisionWorkspace:View {
         }.accessibilityLabel("실선은 실제 종가, 초록과 붉은 점선은 긍정·부정 조건의 예시. 예측이 아닙니다.")
     }
     private func load() async {
-        guard let event=selectedEvent else{item=nil;error="";loading=false;return};loading=true;error="";item=nil;strategyIndex=0
+        guard let event=selectedEvent else{item=nil;error="";loading=false;return}
+        if let cached=cache[event.id] {item=cached;error="";loading=false;strategyIndex=bestStrategy(cached);return}
+        loading=true;error="";item=nil;strategyIndex=0
         let selected=event.ticker
-        let eventID=event.id
+        let eventID=event.eventID ?? ""  // tracked episodes: analysis at the latest session, no event link
         let session=event.session
         let result:DecisionReply?=await Task.detached(priority:.utility) {
             let runtime=FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/PulseDesk/engine")
@@ -345,5 +403,14 @@ struct DecisionWorkspace:View {
         }.value
         guard !Task.isCancelled else{return}
         item=result?.item;error=result?.error ?? (result?.ok==true ? "":"분석 자료를 읽지 못했습니다.");loading=false
+        if let loaded=item {cache[event.id]=loaded;strategyIndex=bestStrategy(loaded)}
+    }
+    /// The strategy whose Stage v2 episode is furthest along opens first.
+    private func bestStrategy(_ x:DecisionItem)->Int {
+        let docs=x.strategy_documents
+        return docs.indices.max(by:{
+            let a=docs[$0].stage,b=docs[$1].stage
+            return (a.lifecycle=="Active" ? 1:0,a.stage,a.peak_stage)<(b.lifecycle=="Active" ? 1:0,b.stage,b.peak_stage)
+        }) ?? 0
     }
 }

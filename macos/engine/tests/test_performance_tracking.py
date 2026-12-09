@@ -33,11 +33,6 @@ class ProjectionTests(unittest.TestCase):
   bars[0]['open']=102
   r=evaluate(s,bars,days,days[-1])['results'][0]
   self.assertAlmostEqual(r['max_loss'],-.05);self.assertAlmostEqual(r['max_gain'],.05)
- def test_briefing_retired_without_side_effects(self):
-  from daily_briefing import work
-  from unittest.mock import patch
-  with patch('daily_briefing.key',side_effect=AssertionError('must not read key')):
-   self.assertFalse(work(manual=True)['ok'])
 
 class DiscountHorizonsTests(unittest.TestCase):
  def test_all_discount_layers_have_three_horizons(self):

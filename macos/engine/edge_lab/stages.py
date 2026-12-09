@@ -44,6 +44,8 @@ class Episode:
     rr: float = None
     reaction: int = None
     trigger: float = None
+    zone_low: float = None
+    zone_high: float = None
     deadline: int = None
     entry_index: int = None
     entry_session: str = None
@@ -267,6 +269,7 @@ def run_episode(data, signal, rules=RULES, live=False):
     ep.stop, ep.t1, ep.t2, ep.rr, ep.strong = plan['stop'], plan['t1'], plan['t2'], plan['rr'], plan['strong']
     ep.support_sources, ep.target_sources = plan['support_sources'], plan['target_sources']
     ep.max_entry = (plan['t1'] + 2 * plan['stop']) / 3
+    ep.zone_low, ep.zone_high = plan['stop'] + rules['stop_buffer_atr'] * plan['atr'], plan['zone_top']
     signal_rsi = data.rsi(i)
     window_end = i + rules['reaction_window']
     last = min(len(data.bars) - 1, window_end)

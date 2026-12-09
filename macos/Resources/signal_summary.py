@@ -1,0 +1,59 @@
+"""Stage v2 summary for a list of detected signals (one row per signal) for the app's 요약표.
+
+argv: runtime path. stdin: JSON list of {id, ticker, session}. Read-only research display.
+"""
+import json, re, sys
+from pathlib import Path
+runtime = Path(sys.argv[1])
+sys.path.insert(0, str(runtime)); sys.path.insert(0, str(Path(__file__).parent / 'DecisionSupport'))
+FAMILY = {'momentum': '모멘텀', 'money_flow': '자금 흐름', 'trend': '추세', 'pattern': '패턴', 'divergence': '다이버전스'}
+
+
+def main():
+    from edge_lab.live import stage_view, app_document, STRATEGY_OF
+    events = json.load(sys.stdin)
+    universe = {}
+    path = Path(__file__).parent / 'stage_v2_sp500.json'
+    if path.exists():
+        universe = json.loads(path.read_text()).get('stats', {})
+    spy = runtime / 'data/watchlist/history/SPY.json'
+    cache, rows = {}, []
+    for e in events:
+        ticker, session = e['ticker'], e['session']
+        if not re.fullmatch(r'[A-Z0-9.^=-]{1,20}', ticker):
+            continue
+        key = (ticker, session)
+        try:
+            if key not in cache:
+                saved = json.loads((runtime / 'data/watchlist/history' / f'{ticker}.json').read_text())
+                bars = [b for b in saved['bars'] if b['date'] <= session]
+                view = stage_view(bars, spy if spy.exists() else None, with_stats=True)
+                docs = []
+                for sid in STRATEGY_OF:
+                    stage, plan = app_document(view, sid, bars[-1]['close'])
+                    docs.append((stage, plan))
+                cache[key] = (view, docs)
+            view, docs = cache[key]
+            stage, plan = max(docs, key=lambda d: (d[0]['lifecycle'] == 'Active', d[0]['stage'], d[0]['peak_stage']))
+            name = stage['strategy']
+            cell = universe.get(name, {}).get(str(stage['stage']), {}).get('rule' if stage['stage'] == 5 else '20', {})
+            expected = risk = None
+            if plan['status'] == 'valid' and plan['entry']:
+                expected = plan['target'] / plan['entry'] - 1
+                risk = plan['stop'] / plan['entry'] - 1
+            own = ((view.get('stats') or {}).get('stats') or {}).get(name or '', {}).get(str(stage['stage']), {}) \
+                .get('rule' if stage['stage'] == 5 else '20', {})
+            rows.append(dict(id=e['id'], ticker=ticker, session=session, strategy=name, stage=stage['stage'],
+                             peak=stage['peak_stage'], badge=stage['badge'], active=stage['lifecycle'] == 'Active',
+                             expected=expected, risk=risk, rr=plan.get('rr'), own_win=own.get('win'), own_mean=own.get('mean'), own_n=own.get('n', 0), win=cell.get('win'), mean=cell.get('mean'), n=cell.get('n', 0),
+                             score=view.get('score', 0), families=[FAMILY.get(f, f) for f in view.get('families', [])],
+                             grade=view.get('grade')))
+        except Exception as err:
+            rows.append(dict(id=e['id'], ticker=ticker, session=session, error=f'{type(err).__name__}: {err}'))
+    print(json.dumps(dict(ok=True, rows=rows), ensure_ascii=False, allow_nan=False))
+
+
+try:
+    main()
+except Exception as err:
+    print(json.dumps(dict(ok=False, error=str(err), rows=[]), ensure_ascii=False))

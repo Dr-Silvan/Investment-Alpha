@@ -43,7 +43,6 @@ struct Snapshot: Codable {
     let performance:PerformanceSummary?
     let marketSummary:String?
     let latestMarket:MarketOverview?
-    let briefing:BriefingState?
     let valuations:[String:PriceLevel]?
     let ok:Bool
     let notificationsEnabled:Bool
@@ -62,7 +61,7 @@ struct Snapshot: Codable {
         [ok,notificationsEnabled,engineRegistered,engineEnabled] == [other.ok,other.notificationsEnabled,other.engineRegistered,other.engineEnabled]
         && [nextDue,lastSession,lastCompleted,lastCompletedAt] == [other.nextDue,other.lastSession,other.lastCompleted,other.lastCompletedAt]
         && companyIntelligence==other.companyIntelligence && performance==other.performance && marketSummary==other.marketSummary
-        && latestMarket==other.latestMarket && briefing==other.briefing && valuations==other.valuations
+        && latestMarket==other.latestMarket && valuations==other.valuations
         && failedTickers==other.failedTickers && stocks==other.stocks && events==other.events && history==other.history
     }
 }
@@ -332,7 +331,8 @@ struct DeskView: View {
                     .overlay(RoundedRectangle(cornerRadius:5).stroke(Color(hex:0x806F4B),lineWidth:1))
                 VStack(spacing:0){PaperRoll()
                 if decisionPreview {DecisionWorkspace(events:cards.filter{$0.scope=="live"}
-                    .sorted{a,b in a.session != b.session ? a.session>b.session:a.buy != b.buy ? a.buy:a.id<b.id},companies:model.data?.companyIntelligence?.companies ?? [])
+                    .sorted{a,b in a.session != b.session ? a.session>b.session:a.buy != b.buy ? a.buy:a.id<b.id},companies:model.data?.companyIntelligence?.companies ?? [],
+                    selectedDate:selectedDate,tickerFilter:selectedTicker)
                     .id((selectedDate ?? "all")+"|"+(selectedTicker ?? "all"))} else {center}
                 PaperRoll()}.frame(maxWidth:.infinity,maxHeight:.infinity)
                 if showWatchlist {watchlist.frame(width:245)}

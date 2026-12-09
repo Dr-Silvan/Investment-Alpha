@@ -82,6 +82,14 @@ def work():
     if control:
         control_store.record_signals(dict(report,results=valid),items)
         control_store.record_run(session,report,delivery_enabled)
+    stage_digest = None
+    try:
+        # Stage v2 tracking (app list + one digest of new episodes, stage changes and
+        # endings). Research only; a failure never blocks or changes primary alerts.
+        from edge_lab.tracker import run as track_stages
+        _, stage_digest = track_stages(ROOT, [t for t in watchlist['tickers'] if t not in failed], session)
+    except Exception as error:
+        print('Stage 추적 보류:', str(error), flush=True)
     if not delivery_enabled:
         if not failed and not laser_hold:
             state.update(completed_session=session,completed_rules=rule_revision,notifications_sent=False,completed_utc=datetime.now(timezone.utc).isoformat())
@@ -119,6 +127,14 @@ def work():
     with closing(sqlite3.connect(DATA / 'delivery.sqlite3')) as db:
         if db.execute('SELECT status FROM deliveries WHERE event_key=?', (summary_key,)).fetchone()[0] != 'sent':
             raise RuntimeError('완료 알림 전송 결과 확인이 필요합니다.')
+    if stage_digest:
+        try:
+            deliver([(f'stage|{session}', stage_digest)], DATA / 'delivery.sqlite3', send,
+                    allowed=control_store.notifications_enabled if control else None)
+        except DeliveryPaused:
+            raise
+        except Exception as error:
+            print('Stage 추적 알림 보류:', str(error), flush=True)
     if not failed and not laser_hold:
         state.update(completed_session=session, completed_rules=rule_revision, notifications_sent=True, completed_utc=datetime.now(timezone.utc).isoformat(), tickers=watchlist['tickers'])
     state.update(last_checked_session=session, last_checked_utc=now.isoformat(), failed_tickers=dict(failed,**laser_hold))
