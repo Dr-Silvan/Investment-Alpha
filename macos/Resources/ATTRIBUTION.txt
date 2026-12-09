@@ -1,0 +1,7 @@
+Pulse Desk chart display
+Dynamic Swing Anchored VWAP concept and original code: © Zeiierman.
+Premium & Discount Delta Volume concept and original code: © BigBeluga.
+Original indicators licensed Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International:
+https://creativecommons.org/licenses/by-nc-sa/4.0/
+Chart projection is a derived causal implementation. It uses previous-session rolling high/low and ATR(200), not historical extensions of last-bar Pine boxes. Premium is a display-only extension and does not alter the alert rules. Delta uses candle-direction volume, not bid/ask tick data.
+Artwork, materials, bell and chart are rendered in native code. No game artwork is included.

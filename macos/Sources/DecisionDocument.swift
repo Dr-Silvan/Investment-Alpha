@@ -1,0 +1,301 @@
+import SwiftUI
+
+private struct DecisionReply:Decodable {let ok:Bool;let item:DecisionItem?;let error:String?}
+private struct DecisionItem:Decodable {
+    let ticker:String;let session:String;let config_hash:String;let performance_ruleset:String;var stage:DecisionStage;var plan:DecisionPlan
+    let chart:[DecisionBar];var clusters:DecisionClusters;var conflicts:[String]
+    let indicators:[String:DecisionIndicator];let atr14:Double?;let atr200:Double?;let atr_ratio:Double?
+    let freshness_note:String?
+    let general_swings:[DecisionSwing]
+    var source_strategy:DecisionStrategy
+    let strategy_documents:[DecisionStrategyDocument]
+    func selecting(_ index:Int)->DecisionItem {
+        var result=self
+        if strategy_documents.indices.contains(index) {
+            let d=strategy_documents[index]
+            result.source_strategy=d.source_strategy;result.stage=d.stage;result.plan=d.plan;result.clusters=d.clusters;result.conflicts=d.conflicts
+        }
+        return result
+    }
+}
+private struct DecisionStrategyDocument:Decodable {let source_strategy:DecisionStrategy;let stage:DecisionStage;let plan:DecisionPlan;let clusters:DecisionClusters;let conflicts:[String]}
+private struct DecisionStrategy:Decodable {let strategy_id:String;let name:String;let status:String;let reason:String;let session:String;let original_buy_signal:Bool;let primary_levels:[DecisionPrimary];let origin:String;let original_event_id:String?}
+private struct DecisionPrimary:Decodable {let price:Double?;let source:String;let as_of:String?;let role:String;let validity:String}
+
+private struct DecisionSwing:Decodable {let kind:String;let label:String?;let price:Double;let pivot_session:String;let confirmed_session:String?;let intrabar_order_unknown:Bool}
+private struct DecisionStage:Decodable {let lifecycle:String;let stage:Int;let peak_stage:Int;let stage_dwell_sessions:Int;let assessment:String;let contact_session:String?;let current_conditions:[String:DecisionCondition];let invalidation_price:Double?;let frozen_source:DecisionStrategy?;let history_status:String?;let evidence:[String:DecisionStageEvidence];let transitions:[DecisionTransition]}
+private struct DecisionStageEvidence:Decodable {let session:String;let reason:String}
+private struct DecisionTransition:Decodable {let session:String;let reason:String}
+private struct DecisionCondition:Decodable {let status:String;let reason:String}
+private struct DecisionPlan:Decodable {let status:String;let entry:Double?;let stop:Double?;let target:Double?;let max_entry:Double?;let rr:Double?;let entry_quality:String?;let note:String?;let stop_basis:[DecisionBasis];let target_basis:DecisionBasis?}
+private struct DecisionBasis:Decodable {let source:String;let price:Double;let as_of:String;let tier:String}
+private struct DecisionBar:Decodable {let date:String;let close:Double}
+private struct DecisionClusters:Decodable {let status:String;let items:[DecisionCluster]}
+private struct DecisionCluster:Decodable {let low:Double;let high:Double;let distance_atr:Double;let levels:[DecisionLevel];let primary_price:Double;let primary:DecisionPrimary}
+private struct DecisionLevel:Decodable {let price:Double;let sources:[DecisionSource]}
+private struct DecisionSource:Decodable {let source:String}
+private struct DecisionIndicator:Decodable {let current:Double?;let windows:[String:DecisionChange]}
+private struct DecisionChange:Decodable {let status:String;let delta:Double?;let slope_per_session:Double?}
+
+struct DecisionWorkspace:View {
+    let events:[Signal]
+    var companies:[CompanyItem] = []
+    @State private var index=0
+    @State private var strategyIndex=0
+    @State private var item:DecisionItem?
+    @State private var error=""
+    @State private var loading=false
+    private var selectedEvent:Signal? {events.isEmpty ? nil:events[min(index,events.count-1)]}
+    private var symbol:String {selectedEvent?.ticker ?? ""}
+    func number(_ x:Double?)->String {x.map{String(format:"%.2f",$0)} ?? "—"}
+    var body:some View {
+        VStack(alignment:.leading,spacing:14) {
+            HStack {
+                Text("감지 신호 분석").font(.headline)
+                Spacer()
+                Button("이전") {index=max(0,index-1)}.disabled(index==0 || loading)
+                Text("\(events.isEmpty ? 0:index+1) / \(events.count)").monospacedDigit()
+                Button("다음") {index=min(events.count-1,index+1)}.disabled(index>=events.count-1 || loading)
+            }
+            if loading {ProgressView("\(symbol) 저장 일봉 재현 중…").frame(maxWidth:.infinity,maxHeight:.infinity)}
+            else if !error.isEmpty {Text(error).foregroundStyle(Desk.red).frame(maxWidth:.infinity,maxHeight:.infinity)}
+            else if let base=item {
+                let x=base.selecting(strategyIndex)
+                ScrollView {
+                    VStack(alignment:.leading,spacing:22) {
+                        HStack(alignment:.firstTextBaseline) {
+                            Text(x.ticker).font(.system(size:34,weight:.bold))
+                            Text(location(x.stage.lifecycle)).font(.headline).padding(8).background(Desk.yellow.opacity(0.12)).cornerRadius(8)
+                            StageInformationButtons(symbol:x.ticker,session:x.session,strategy:x.source_strategy.strategy_id,stage:x.stage.stage,configHash:x.config_hash,ruleset:x.performance_ruleset,company:companies.first{$0.ticker==x.ticker}).id(x.source_strategy.strategy_id+"|"+x.session+"|"+String(x.stage.stage))
+                            Spacer();Text(x.session+" 마감").foregroundStyle(Desk.muted)
+                        }
+                        if stale(x) || (x.freshness_note?.contains("읽기 보류") ?? false) {
+                            Text(x.freshness_note ?? "자료 기준일 확인 필요").font(.caption).foregroundStyle(Desk.yellow)
+                        }
+                        Divider()
+                        HStack(alignment:.top) {
+                            VStack(alignment:.leading,spacing:10) {
+                                Text("현재 가격 · 저장 종가").foregroundStyle(Desk.muted)
+                                Text("$"+number(x.chart.last?.close)).font(.system(size:30,weight:.bold))
+                            }.frame(maxWidth:.infinity,alignment:.leading)
+                            VStack(alignment:.leading,spacing:10) {
+                                Text("분석 유형").foregroundStyle(Desk.muted)
+                                Menu {
+                                    ForEach(Array(base.strategy_documents.enumerated()),id:\.offset) {i,d in
+                                        Button(d.source_strategy.name) {strategyIndex=i}
+                                    }
+                                } label: {
+                                    HStack(spacing:6) {
+                                        Text(x.source_strategy.name).font(.system(size:21,weight:.semibold))
+                                        Image(systemName:"chevron.down").font(.caption)
+                                    }
+                                }.menuStyle(.borderlessButton).fixedSize()
+                                Text("반전 관찰 · 보조 분석").font(.caption).foregroundStyle(Desk.muted)
+                                Text("Stage \(x.stage.stage) / 5").foregroundStyle(Desk.yellow)
+                            }.frame(maxWidth:.infinity,alignment:.leading)
+                        }
+                        VStack(alignment:.leading,spacing:16) {
+                            Text("반전 확인 진행 상황").font(.headline)
+                            HStack {ForEach(0..<6) {step in VStack {
+                                Capsule().fill(step==x.stage.stage ? Desk.yellow:step<x.stage.stage ? Desk.green:Desk.line).frame(height:10)
+                                Text("\(step)").foregroundStyle(Desk.muted)
+                            }}}
+                            Text(focus(x)).font(.title3).foregroundStyle(Desk.yellow)
+                            Text(stageSummary(x)).fixedSize(horizontal:false,vertical:true)
+                            DisclosureGroup("단계별 확인 근거") {
+                                VStack(alignment:.leading,spacing:8) {
+                                    Text("Stage 0 · "+x.source_strategy.name+"의 감지 결과를 확인합니다.")
+                                    Text(x.stage.contact_session.map{"Stage 1 · "+$0+" 기존 감지 이벤트로 관찰 시작"} ?? "Stage 1 · 연결된 감지 이벤트 없음")
+                                    ForEach(x.stage.current_conditions.keys.sorted(),id:\.self) {key in
+                                        if let evidence=x.stage.evidence[key] {Text("Stage "+key+" · "+evidence.session+" · "+evidence.reason)}
+                                        else {Text("Stage "+key+" · "+(x.stage.current_conditions[key]?.reason ?? ""))}
+                                    }
+                                    ForEach(Array(x.stage.transitions.suffix(5).enumerated()),id:\.offset) {_,t in Text(t.session+" · "+t.reason).foregroundStyle(Desk.muted)}
+                                }.font(.callout)
+                            }
+                        }.padding(18).background(Desk.ink.opacity(0.055)).cornerRadius(12)
+                        VStack(alignment:.leading,spacing:12) {
+                            Text("지금 차트에서 확인할 것").font(.headline)
+                            Text(focus(x)).font(.title2).bold()
+                            priceChart(x).frame(height:340)
+                            Text("실선: 관측 가격 · 색상 구간: 기존 전략 기준 군집").font(.callout).foregroundStyle(Desk.muted)
+                            scenarioExplanation(x)
+                        }
+                        Divider()
+                        Text("핵심 분석").font(.title3).bold()
+                        LazyVGrid(columns:[GridItem(.flexible()),GridItem(.flexible())],alignment:.leading,spacing:12) {
+                            summaryCard("가격 위치",priceLocation(x))
+                            summaryCard("가격 구조",structureSummary(x))
+                            summaryCard("모멘텀",conditionSummary(x,"3"))
+                            summaryCard("거래량 기반 압력",flowSummary(x))
+                        }
+                        VStack(alignment:.leading,spacing:18) {
+                            Text("가상 매매 계획").font(.title3).bold()
+                            if x.plan.status=="valid",!stale(x),x.stage.lifecycle=="Active" || x.stage.lifecycle=="Touched" {
+                                HStack {metric("가정 진입", "$"+number(x.plan.entry));metric("손절 후보","$"+number(x.plan.stop));metric("저항 목표","$"+number(x.plan.target))}
+                                if let entry=x.plan.entry,let stop=x.plan.stop,let target=x.plan.target {
+                                    HStack {Text("손실 \(number((stop-entry)/entry*100))%").foregroundStyle(Desk.red);Spacer();Text("수익 +\(number((target-entry)/entry*100))%").foregroundStyle(Desk.green)}
+                                    GeometryReader {g in HStack(spacing:0) {Rectangle().fill(Desk.red).frame(width:g.size.width*(entry-stop)/(target-stop));Rectangle().fill(Desk.green)}}.frame(height:12).cornerRadius(6)
+                                }
+                                HStack {Text("손익비 1 : "+number(x.plan.rr));Spacer();Text("최대 진입가 $"+number(x.plan.max_entry))}
+                                Text(x.plan.entry_quality=="rr_satisfied" ? "설정한 손익비 조건 충족 · 매수 신호 아님":"요구 손익비 부족 · 추격 진입 주의").foregroundStyle(Desk.yellow)
+                            } else {
+                                Text("계획 산정 보류").font(.title2).foregroundStyle(Desk.yellow)
+                                Text(stale(x) ? "최신 거래일 자료를 갱신한 뒤 다시 판단합니다.":x.stage.stage==0 ? "활성 관찰 회차가 없습니다. 새로운 관찰 조건을 먼저 확인합니다.":"기존 가격대와 확정 구조로 유효한 진입·손절·목표 조합을 구성하지 못했습니다.")
+                            }
+                            ForEach(Array(x.plan.stop_basis.enumerated()),id:\.offset) {_,b in
+                                Text("손절 근거 · \(b.source) $\(number(b.price)) − ATR14 완충폭").font(.caption)
+                            }
+                            if let b=x.plan.target_basis {Text("목표 근거 · \(b.source) $\(number(b.price)) · \(b.as_of)").font(.caption)}
+                            Text(x.plan.note ?? "산정 근거 미확인").foregroundStyle(Desk.muted)
+                        }.padding(18).background(Desk.ink.opacity(0.055)).cornerRadius(12)
+                        Divider()
+                        Text("다음에 확인할 조건").font(.title3).bold()
+                        Text("□ "+focus(x)).font(.title3)
+                        Text("자료 신뢰도 · "+(stale(x) ? "갱신 필요":x.stage.assessment=="unknown" ? "일부 근거 미확인":"공급자 수정주가 대조 미검증")).foregroundStyle(Desk.yellow)
+                        ForEach(x.conflicts,id:\.self) {Text($0).foregroundStyle(Desk.red)}
+                        DisclosureGroup("계산 근거 자세히 보기") {
+                            VStack(alignment:.leading,spacing:14) {
+                        VStack(alignment:.leading,spacing:8) {
+                            Text("현재 기존 전략 결과 · "+signalLabel(x.source_strategy.status)).font(.headline)
+                            Text(sourceReason(x.source_strategy))
+                            Text(x.source_strategy.original_event_id.map{"원본 감지 기록 · "+$0} ?? "저장 일봉으로 과거 재구성 · 원본 감지 기록 미연결").font(.caption).foregroundStyle(Desk.muted)
+                            if let frozen=x.stage.frozen_source {
+                                Text("관찰 시작 "+(x.stage.contact_session ?? "—")+" · "+sourceReason(frozen)).font(.callout).foregroundStyle(Desk.muted)
+                            }
+                            ForEach(Array(x.source_strategy.primary_levels.enumerated()),id:\.offset) {_,p in
+                                if p.validity=="valid" {
+                                    Text(p.source+"  $"+number(p.price)+" · 기준 "+(p.as_of ?? "미확인")).font(.callout)
+                                }
+                            }
+                        }
+                                Text("개별 조건 충족은 해당 Stage 도달과 다릅니다. 현재 단계는 위 진행 막대를 확인하세요.")
+                                ForEach(x.stage.current_conditions.keys.sorted(),id:\.self) {key in
+                                    if let c=x.stage.current_conditions[key] {Text("조건 \(key) · \(c.status=="pass" ? "충족":c.status=="unknown" ? "자료 미확인":"미충족") · \(c.reason)")}
+                                }
+                                ForEach(Array(x.clusters.items.enumerated()),id:\.offset) {_,g in
+                                    Text("$\(number(g.low))–$\(number(g.high)) · 현재 종가와 원본 기준선 거리 \(number(g.distance_atr)) ATR14\n"+g.levels.flatMap{$0.sources.map{$0.source}}.joined(separator:" · "))
+                                }
+                                ForEach(x.indicators.keys.sorted(),id:\.self) {name in
+                                    if let v=x.indicators[name] {Text("\(name) \(number(v.current)) · 3일 변화 \(number(v.windows["3"]?.delta)) · 5일 변화 \(number(v.windows["5"]?.delta))")}
+                                }
+                                Text("최고 단계 \(x.stage.peak_stage) · 현 단계 \(x.stage.stage_dwell_sessions)거래일\nATR14 \(number(x.atr14)) / ATR200 \(number(x.atr200)) · 비율 \(number(x.atr_ratio))\n과거 재구성 · 초기 연구 가설 · 기존 알림 조건 불변")
+                            }.padding(.top,14).frame(maxWidth:.infinity,alignment:.leading)
+                        }
+
+                    }.font(.system(size:14)).padding(20).frame(maxWidth:960).frame(maxWidth:.infinity)
+                }.id(selectedEvent?.id)
+            } else {Text("이 기간에 실제 감지된 신호가 없습니다.")}
+        }.padding(20).background(Desk.paper).task(id:selectedEvent?.id){await load()}
+    }
+    private func metric(_ title:String,_ value:String)->some View {VStack(alignment:.leading,spacing:6){Text(title).font(.caption).foregroundStyle(Desk.muted);Text(value).font(.headline)}.frame(maxWidth:.infinity,alignment:.leading)}
+    private func location(_ s:String)->String { ["Unobserved":"감지 대기","Approaching":"접근 중","Touched":"접촉 확인","Active":"후속 반전 관찰","Expired":"관찰 만료","Invalidated":"구조 무효화"][s] ?? s }
+    private func stale(_ x:DecisionItem)->Bool {x.freshness_note?.contains("갱신 필요") ?? true}
+    private func latestLow(_ x:DecisionItem)->DecisionSwing? {x.general_swings.last{$0.kind=="low" && !$0.intrabar_order_unknown}}
+    private func latestHigh(_ x:DecisionItem)->DecisionSwing? {x.general_swings.last{$0.kind=="high" && !$0.intrabar_order_unknown && $0.pivot_session < (latestLow(x)?.pivot_session ?? "")}}
+    private func active(_ x:DecisionItem)->Bool {x.stage.lifecycle=="Active" || x.stage.lifecycle=="Touched"}
+    private func focus(_ x:DecisionItem)->String {
+        if stale(x) {return "먼저 최신 거래일 자료를 확인하세요"}
+        if !active(x) {return "기존 전략의 새 감지 이벤트를 기다립니다"}
+        if x.stage.stage==3 {return "이전 저점보다 높은 저점(HL)과 직전 고점 돌파를 확인"}
+        if x.stage.stage>=4 {return "확인된 가격 구조와 진입 손익비를 확인"}
+        if x.source_strategy.strategy_id.hasPrefix("discount") {return "감지 당시 Discount 가격대에서 가격 반응을 확인"}
+        if x.source_strategy.strategy_id=="swing" {return "기존 Dynamic AVWAP과 종가의 회복 관계를 확인"}
+        return "기존 전략의 감지 조건과 후속 가격 반응을 확인"
+    }
+    private func stageSummary(_ x:DecisionItem)->String {
+        if x.stage.history_status=="latest_snapshot_only" {return "현재 거래일 결과만 연결됨 · 과거 관찰 이력 미연결"}
+        if x.stage.lifecycle=="Expired" {return "보조 분석의 관찰 기간 만료 · 기존 전략 신호는 별도 보존"}
+        return "현재 \(x.stage.stage)단계 · 최고 \(x.stage.peak_stage)단계 · 미검증·연구용 분석 규칙"
+    }
+    private func signalLabel(_ s:String)->String {
+        ["BUY_CANDIDATE":"매수 후보","SUSPICION_STARTED":"의심 신호","SUSPICION_CONTINUES":"관찰 지속","INACTIVE":"감지 조건 미충족","NOT_READY":"회복 조건 미충족","ARMED":"접촉 대기","NONE":"새 신호 없음"][s] ?? s
+    }
+    private func sourceReason(_ s:DecisionStrategy)->String {
+        ["SUSPICION_STARTED":"기존 전략의 관찰 조건 충족","MACD_CROSS_UP":"MACD가 신호선 위로 교차","RSI_RECOVER30":"RSI가 30 위로 회복","STOCH_RECOVER20":"Stochastic 과매도 구간 회복","TOP_TOUCH":"Discount 경계에 장중 접촉","GAP_BELOW_TOP":"Discount 경계 아래 가격 형성","GAP_BELOW_BOX":"Discount 영역 아래 가격 형성","NEAR_ABOVE":"Discount 근접 조건 충족","FAR":"Discount 근접 범위 밖","NEAR":"Discount 근접 관찰 지속","BELOW_OR_TOUCH":"Discount 접촉 또는 하회"][s.reason] ?? s.reason
+    }
+
+    private func summaryCard(_ title:String,_ value:String)->some View {VStack(alignment:.leading,spacing:10){Text(title).foregroundStyle(Desk.muted);Text(value).font(.body)}.frame(maxWidth:.infinity,alignment:.leading).padding(16).background(Desk.ink.opacity(0.055)).cornerRadius(10)}
+    private func priceLocation(_ x:DecisionItem)->String {
+        guard let c=x.chart.last?.close else{return "가격 자료 없음"}
+        if let g=x.clusters.items.first(where:{$0.low<=c && c<=$0.high}) {return "$"+number(g.low)+"–"+number(g.high)+" 관심 구간 안"}
+        return "관심 구간과의 거리 확인 중"
+    }
+    private func structureSummary(_ x:DecisionItem)->String {guard let l=latestLow(x) else{return "확정 저점 부족"};return l.label=="HL" ? "이전보다 높은 저점 확인":l.label=="LL" ? "낮아진 저점 · 반전 미확정":"저점 구조 확인 중"}
+    private func conditionSummary(_ x:DecisionItem,_ key:String)->String {let c=x.stage.current_conditions[key];return c?.status=="pass" ? "회복 조건 충족":c?.status=="unknown" ? "자료 미확인":"회복 조건 미충족"}
+    private func flowSummary(_ x:DecisionItem)->String {guard let v=x.indicators["CMF"]?.windows["3"]?.delta else{return "자료 미확인"};return v>0 ? "CMF 개선 중":v<0 ? "CMF 악화 중":"CMF 변화 없음"}
+    private func scenarioExplanation(_ x:DecisionItem)->some View {
+        VStack(alignment:.leading,spacing:10) {
+            if stale(x) || !active(x) || latestLow(x)==nil || latestHigh(x)==nil {
+                Text("시나리오 보류 · "+(stale(x) ? "최신 자료가 필요합니다.":!active(x) ? "활성 관찰 회차가 없습니다.":"확정 고점·저점 근거가 부족합니다.")).foregroundStyle(Desk.yellow)
+            } else {
+                Text("↗ 긍정 조건 · "+(latestLow(x)?.label=="HL" ? "높아진 저점을 유지하고 직전 고점 위에서 마감":"이전 저점 위에서 새 저점 형성 → 후속 봉으로 HL 확정 → 직전 고점 돌파")).foregroundStyle(Desk.green)
+                if let stop=x.stage.invalidation_price {Text("↘ 부정 조건 · $"+number(stop)+" 아래 종가 마감 시 현재 관찰 회차 무효").foregroundStyle(Desk.red)}
+
+            }
+        }.fixedSize(horizontal:false,vertical:true)
+    }
+    private func priceChart(_ x:DecisionItem)->some View {
+        Canvas(rendersAsynchronously:true) {ctx,size in
+            guard let current=x.chart.last?.close,x.chart.count>1 else{return}
+            let low=latestLow(x),high=latestHigh(x)
+            let show = !stale(x) && active(x) && low != nil && high != nil && x.stage.invalidation_price != nil
+            let stop=x.stage.invalidation_price ?? current
+            let target=max(high?.price ?? current,current)
+            let candidate=max(low?.price ?? current,stop)+(max(current-(low?.price ?? current),0))*0.4
+            let canDraw=show && stop<current && (low?.price ?? current)<current && candidate<max(current,target)
+            let nearby=x.clusters.items.sorted{abs(($0.low+$0.high)/2-current)<abs(($1.low+$1.high)/2-current)}.prefix(2)
+            let all=x.chart.map{$0.close}+nearby.flatMap{[$0.low,$0.high]}+(canDraw ? [stop,target,candidate,low!.price,high!.price]:[])
+            guard let lo=all.min(),let hi=all.max(),hi>lo else{return}
+            let left:CGFloat=12,right=size.width-12,split=size.width*(canDraw ? 0.60:0.95)
+            func y(_ p:Double)->CGFloat {45+(hi-p)/(hi-lo)*(size.height-90)}
+            for g in nearby {
+                ctx.fill(Path(CGRect(x:left,y:y(g.high),width:right-left,height:max(3,y(g.low)-y(g.high)))),with:.color(Desk.green.opacity(0.12)))
+                var reference=Path();reference.move(to:CGPoint(x:left,y:y(g.primary_price)));reference.addLine(to:CGPoint(x:right,y:y(g.primary_price)))
+                ctx.stroke(reference,with:.color(Desk.green),lineWidth:1)
+                ctx.draw(Text(g.primary.source+" $"+number(g.primary_price)).font(.caption).foregroundColor(Desk.green),at:CGPoint(x:left,y:y(g.primary_price)-8),anchor:.bottomLeading)
+            }
+            var path=Path()
+            for (i,b) in x.chart.enumerated() {let p=CGPoint(x:left+CGFloat(i)/CGFloat(x.chart.count-1)*(split-left),y:y(b.close));if i==0 {path.move(to:p)} else {path.addLine(to:p)}}
+            ctx.stroke(path,with:.color(Desk.ink),lineWidth:3)
+            ctx.fill(Path(ellipseIn:CGRect(x:split-6,y:y(current)-6,width:12,height:12)),with:.color(Desk.yellow))
+            ctx.draw(Text("$"+number(current)).font(.headline).foregroundColor(Desk.ink),at:CGPoint(x:split-8,y:y(current)-18),anchor:.trailing)
+            if canDraw {
+                func dotted(_ points:[CGPoint],_ color:Color) {var p=Path();p.addLines(points);ctx.stroke(p,with:.color(color),style:StrokeStyle(lineWidth:3,dash:[8,7]))}
+                let w=right-split
+                dotted([CGPoint(x:split,y:y(current)),CGPoint(x:split+w*0.25,y:y(max(current,candidate))),CGPoint(x:split+w*0.55,y:y(candidate)),CGPoint(x:right,y:y(target))],Desk.green)
+                dotted([CGPoint(x:split,y:y(current)),CGPoint(x:split+w*0.4,y:y((current+stop)/2)),CGPoint(x:right,y:y(stop))],Desk.red)
+                ctx.draw(Text(low?.label=="HL" ? "HL 유지?":"HL 형성?").font(.headline).foregroundColor(Desk.green),at:CGPoint(x:split+w*0.55,y:y(candidate)-20),anchor:.bottom)
+                if let h=high {
+                    var line=Path();line.move(to:CGPoint(x:split,y:y(h.price)));line.addLine(to:CGPoint(x:right,y:y(h.price)))
+                    ctx.stroke(line,with:.color(Desk.green.opacity(0.35)),lineWidth:1)
+                    ctx.draw(Text("직전 고점 $"+number(h.price)).font(.callout).foregroundColor(Desk.green),at:CGPoint(x:right,y:y(h.price)-10),anchor:.bottomTrailing)
+                }
+                if let l=low {
+                    var line=Path();line.move(to:CGPoint(x:left,y:y(l.price)));line.addLine(to:CGPoint(x:split,y:y(l.price)))
+                    ctx.stroke(line,with:.color(Desk.muted.opacity(0.4)),lineWidth:1)
+                    ctx.draw(Text("이전 저점 $"+number(l.price)).font(.callout).foregroundColor(Desk.muted),at:CGPoint(x:left,y:y(l.price)+10),anchor:.topLeading)
+                }
+                ctx.draw(Text("무효 기준 $"+number(stop)).font(.callout).foregroundColor(Desk.red),at:CGPoint(x:right,y:y(stop)+15),anchor:.topTrailing)
+            }
+            ctx.draw(Text(x.chart.first?.date ?? "").font(.caption).foregroundColor(Desk.muted),at:CGPoint(x:left,y:size.height-3),anchor:.bottomLeading)
+            ctx.draw(Text(x.session+" 관측 종료").font(.caption).foregroundColor(Desk.muted),at:CGPoint(x:split,y:size.height-3),anchor:.bottomTrailing)
+            if canDraw {ctx.draw(Text("조건부 시나리오").font(.caption).foregroundColor(Desk.muted),at:CGPoint(x:right,y:5),anchor:.topTrailing)}
+        }.accessibilityLabel("실선은 실제 종가, 초록과 붉은 점선은 긍정·부정 조건의 예시. 예측이 아닙니다.")
+    }
+    private func load() async {
+        guard let event=selectedEvent else{item=nil;error="";loading=false;return};loading=true;error="";item=nil;strategyIndex=0
+        let selected=event.ticker
+        let eventID=event.id
+        let session=event.session
+        let result:DecisionReply?=await Task.detached(priority:.utility) {
+            let runtime=FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/PulseDesk/engine")
+            guard let script=Bundle.main.url(forResource:"decision_data",withExtension:"py") else{return nil}
+            let p=Process();p.executableURL=runtime.appendingPathComponent(".venv/bin/python");p.arguments=["-B",script.path,runtime.path,selected,eventID,session]
+            let pipe=Pipe();p.standardOutput=pipe;p.standardError=FileHandle.nullDevice
+            do {try p.run();let bytes=pipe.fileHandleForReading.readDataToEndOfFile();p.waitUntilExit();return try JSONDecoder().decode(DecisionReply.self,from:bytes)} catch{return nil}
+        }.value
+        guard !Task.isCancelled else{return}
+        item=result?.item;error=result?.error ?? (result?.ok==true ? "":"분석 자료를 읽지 못했습니다.");loading=false
+    }
+}

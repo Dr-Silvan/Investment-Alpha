@@ -1,0 +1,20 @@
+{
+  "version": "discount-causal-v4",
+  "delivery_enabled": true,
+  "status": "USER_AUTHORIZED_REVIEW_ONLY_LIVE",
+  "periods": [
+    50,
+    200
+  ],
+  "atr_period": 200,
+  "width_atr": 0.8,
+  "boundary": "previous completed session rolling-low",
+  "delivery_time": "after regular close",
+  "note": "원본 도형 갱신 로직과의 동일성은 미확인. 미래 데이터를 쓰지 않는 신호용 파생 규칙.",
+  "suspicion_atr": 1.0,
+  "repeat_buy_policy": "every_qualifying_session",
+  "activated_utc": "2026-10-22T02:11:21.930236+00:00",
+  "validation": "Causal rule tests passed; not identical to original drawing indicator",
+  "suspicion_range_fraction": 0.1,
+  "suspicion_policy": "min(1 * previous ATR200, 0.10 * (previous N high max - previous N low min))"
+}

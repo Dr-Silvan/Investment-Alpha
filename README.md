@@ -1,175 +1,154 @@
-# 투자
+# Pulse Desk · 주식 관측소 / Investment Alpha
 
-`투자`는 장기 스윙과 데이트레이딩의 판단·실행·복기를 한곳에서 관리하는 로컬 우선 개인 투자 워크스테이션입니다. 프로그램이 종목을 대신 선택하지는 않습니다. 사용자의 판단을 구조화하고, 위험을 계산하고, 결과를 기억하며, 충분한 표본이 쌓였을 때 실제 전략 우위를 보여주는 것이 목적입니다.
+Pulse Desk는 **기존 투자 전략이 감지한 신호를 출발점으로, 가격 근거·반전 진행·위험을 설명하는 개인용 투자 의사결정 지원 도구**입니다. macOS의 시장 관측 화면과 투자 장부를 연결합니다. 이 저장소에는 기존 Windows Investment Alpha 장부도 함께 보존되어 있습니다.
 
-현재 버전: **0.9.8-beta** · 기본 통화: **USD** · 지원 환경: **Windows 10/11**
+현재 Mac 업데이트: **1.2.0-beta**, macOS 14 이상 / Apple Silicon. [릴리스](https://github.com/Dr-Silvan/Investment-Alpha/releases/tag/v1.2.0-beta) · [Mac 설치 및 빌드](macos/README.md) · [기존 Windows 장부 안내](docs/INVESTMENT_ALPHA_LEGACY.md) · [라이선스와 지표 출처](macos/THIRD_PARTY.md).
 
-## 제품 원칙
+이번 배포는 호환되는 **기존 PulseDesk 엔진·장부 런타임이 설치된 Mac의 업데이트**입니다. GitHub의 예전 0.10.0 설치본을 포함한 모든 과거 버전에서의 직접 업데이트나 신규 설치를 보장하지 않습니다. 설치 도구가 운영 전략 파일의 지문을 검사하고 불일치하면 변경 전에 중단합니다. Windows 바이너리는 이번 릴리스에 포함되지 않습니다.
 
-> 판단은 사람이 하고, 시스템은 그 판단을 규율·기억·측정하며 개선한다.
+## 전체 목표와 설계 원칙
 
-- 계획 당시 정보와 사후 정보를 섞지 않는다.
-- 손익보다 의사결정 과정과 재현 가능한 규칙을 함께 기록한다.
-- 표본이 부족한 수치는 결론이 아니라 관찰로 취급한다.
-- 사용자의 거래 데이터는 기본적으로 로컬 SQLite에 보관한다.
-- 가격·경제지표처럼 최신성이 필요한 데이터에만 인터넷을 사용한다.
+앱의 목표는 신호를 많이 만드는 것이 아니라, 사용자가 기존 전략의 신호를 받고 **왜 감지되었는지, 지금 무엇을 확인해야 하는지, 어느 가격에서 가설이 틀리는지**를 읽기 쉽게 이해하도록 돕는 것입니다.
 
-## 1. 디자인 방향
+1. 기존 전략이 분석 대상과 핵심 가격대를 결정합니다.
+2. 심층 분석은 원본 감지 이벤트와 가격대를 입력으로 받는 별도 분석 계층입니다.
+3. 분석 결과가 기존 신호와 달라도 원본 신호를 고치거나 발송을 막지 않습니다.
+4. Stage는 반전 확인 절차의 진행 수준입니다. 상승 확률이나 투자 매력도 점수가 아닙니다.
+5. 연구 규칙은 계산 결과와 근거를 제공하되 미검증 상태를 표시합니다.
+6. 미래에 확정되는 정보를 과거에 알고 있었던 것처럼 사용하지 않습니다.
+7. 개인 기록은 앱 코드와 분리하며 릴리스에 포함하지 않습니다.
 
-### 공통 시각 언어
-
-- 검은색에 가까운 저채도 배경, 얇은 경계선, 정보 밀도가 높은 카드 구조를 사용한다.
-- 큰 장식보다 숫자·날짜·상태의 위계를 우선한다.
-- 통화와 수량은 고정폭 글꼴, 설명은 일반 산세리프 글꼴로 구분한다.
-- 수익/상승은 녹색, 손실/하락은 적색으로 유지해 모드 색상과 의미 색상을 혼동하지 않는다.
-- 아이콘은 그레이 베이스의 단순한 기록지와 상승선으로 구성하며 작은 크기에서도 실루엣이 유지되어야 한다.
-
-### Swing 모드
-
-- 라임 그린을 포인트 컬러로 사용한다.
-- 계획, 포지션 위험, 전략 근거의 중복, 장기 성과를 빠르게 읽는 구조다.
-- Today는 전체 자산·활성 포지션·목표 전망·현재 의사결정 데스크와 미국 주요 지표를 요약한다.
-
-### Day 모드
-
-- 검은 배경과 절제된 핏빛 적색을 모드 포인트로 사용한다.
-- 손익 색상은 별도로 유지한다.
-- 계획을 꾸미기보다 체결 후 기록, 당일 손익, 저널, 전략별 우위 탐색에 집중한다.
-- 저널은 종목·3줄 요약·거래일이 보이는 포스트잇 보드로 제공한다.
-
-### Macro Radar
-
-- CPI, PPI, 실업률, 비농업 고용, 신규 실업수당, 소매판매의 최신값과 이전값을 표시한다.
-- 최근 한 번의 방향은 단일 화살표, 두 번 연속 같은 방향은 이중 화살표로 표현한다.
-- 향후 일정은 오늘을 기준으로 7일만 표시하며, 일정은 위쪽·날짜는 아래쪽에 둔다.
-- 미국 동부시간과 한국시간을 함께 표시한다.
-
-## 2. 알고리즘 구현 방향
-
-### 위험과 포지션 크기
-
-- Long 거래는 `Stop < Entry < Target` 구조를 검증한다.
-- `1R = (Entry - Stop) × Quantity`로 고정 위험 단위를 계산한다.
-- 계좌 위험 한도, 현재 가용 자산, 단일 종목 최대 50% 비중을 모두 통과하는 최소 수량을 제안한다.
-- 분할매수 후 평균단가·현재 위험·최대 위험을 다시 계산한다.
-
-### 전략 카탈로그와 통계
-
-- 전략은 Swing/Day 모드와 섹션별 카탈로그로 관리한다.
-- 화면에서 숨긴 전략도 실제 거래에 한 번 사용됐다면 과거 거래와 통계에서 삭제하지 않는다.
-- 새 전략은 저장 즉시 선택 목록과 전략별 거래 수·승률·평균 손익·Profit Factor 계산에 참여한다.
-- 서로 다른 영역의 근거 수와 총 근거 수를 별도로 측정한다.
-
-### 자산과 현금 흐름
-
-- 초기 총자산, 입금, 출금, 실현손익을 시간순 원장으로 합성한다.
-- 입출금을 투자수익으로 오인하지 않도록 순수 성과 계산에서 분리한다.
-- 자산 변화, YTD 수익률, 목표 금액 도달 시나리오는 보장값이 아닌 관찰·추정치로 제공한다.
-
-### 시장 가격
-
-- 기본 공급자는 Yahoo Finance를 사용하는 yfinance이며, 설정에서 Alpaca historical SIP로 전환할 수 있다. 두 방식 모두 장중 호가가 아닌 완료된 미국장 일봉 종가를 저장한다.
-- 무료 Basic 계정의 SIP 조회 제한을 고려해 현재 시점보다 최소 15분 이전의 완료 일봉만 요청한다.
-- 앱 시작 시 활성 포지션 가격을 자동 갱신한다. 네트워크 실패 시 마지막 정상 저장값을 유지한다.
-- 종목별 비교는 해당 포지션 진입일부터 섹터 대표주와 SPY를 비교한다.
-- 전체 성과는 프로그램의 공통 기준일부터 포트폴리오와 SPY·QQQ를 비교한다.
-
-### Exit Quality
-
-- 매도 당시 가격 구조·모멘텀·시장 환경·심리·재량 근거를 저장한다.
-- 종료 후 1·5·10·20 거래일, MFE·MAE를 관찰한다.
-- `Chicken-out 가능성`은 심리적 단정이 아니라 구조 훼손 없이 재량 매도했고 이후 의미 있는 상승이 관찰될 때 발생하는 복기 신호다.
-
-### 경제지표
-
-- 최신 관측값은 FRED, 발표 일정은 BLS와 Federal Reserve 공식 일정을 우선한다.
-- CPI/PPI를 연준의 2% PCE 목표와 직접 동일시하지 않는다.
-- 외부 일정 서버가 차단될 때는 검증된 공식 일정 캐시를 사용한다.
-
-## 3. 기능 및 핫픽스 현황
-
-### 구현 완료
-
-- Swing Today, Trade Planner, Import Position, Positions, Journal, Analytics
-- Day Today, Trade Record, Journal, Analytics
-- Swing/Day 전략 추가·숨김·복원과 과거 전략 보존
-- Planner와 Import Position의 공통 Swing 전략 카탈로그
-- 포지션 추가매수·일부매도·손절 변경·전체 종료와 실행 근거 기록
-- Initial 1R, Live Risk, Peak Live Risk, 실현손익
-- 입출금 원장과 자산 변화 그래프
-- 섹터 대표주·SPY 상대수익률
-- 미국 주요 지표 및 7일 이벤트 레이더
-- Day 전략별 승률·평균손익·Profit Factor와 0선 손익 그래프
-- 프로그램 창 종료 시 로컬 서버 종료
-
-### 주요 핫픽스
-
-- PowerShell 실행 정책 없이 실행되는 `start.cmd` 제공
-- 브라우저보다 서버가 늦게 시작되어 발생하던 연결 거부 대응
-- 잔류 서버가 존재하면 정상 서버를 재사용해 새 창을 여는 런처 보정
-- 소수점 둘째 자리 입력·표시 보정
-- 단일 자산 기록에서도 날짜/자산 축이 유지되도록 그래프 보정
-- Import Position이 Today 활성 포지션에 집계되지 않던 문제 수정
-- Day 모드의 빈 손익률 `null` 렌더링 오류와 탭 전환 수정
-- yfinance를 기본 시장 데이터 provider로 설정하고 Alpaca historical SIP를 선택형 provider로 유지
-- Alpaca를 선택한 경우에만 Windows DPAPI 암호화 API 키 저장 사용
-- 첫 실행 API 발급 안내를 탭·버튼별 5페이지 앱 사용 설명서로 교체
-- 앱 시작 시 완료 종가 자동 갱신 추가
-
-## 데이터 저장과 개인정보
-
-소스 실행에서는 `data/workstation.db`, 설치 버전에서는 `%LOCALAPPDATA%\투자\data\workstation.db`에 저장된다. Git 저장소와 설치 업데이트에는 개인 거래 데이터가 포함되지 않는다.
-
-백업할 때는 앱을 종료하고 `workstation.db`를 복사한다. 프로그램 업데이트나 Git 브랜치 전환은 이 데이터베이스를 삭제하지 않는다.
-
-자세한 데이터 처리 범위는 [PRIVACY.md](PRIVACY.md), 보안 문제 제보와 로컬 API 보호 방식은 [SECURITY.md](SECURITY.md)를 참고한다.
-
-## Windows 실행 및 설치
-
-GitHub Releases에서 `Tuja-Setup-0.9.8-beta.exe`를 내려받아 설치한다. 설치 후 시작 메뉴와 바탕화면의 `투자` 아이콘으로 실행한다.
-
-소스 실행:
-
-```powershell
-git clone https://github.com/Dr-Silvan/Investment-Alpha.git
-cd Investment-Alpha
-python -m pip install -r requirements.txt
-.\start.cmd
+```mermaid
+flowchart TD
+  A[저장 OHLCV] --> B[기존 전략 엔진]
+  B --> C[원본 감지 이벤트 · 원본 가격 레벨]
+  C --> D[읽기 전용 Adapter]
+  D --> E[전략별 Location · Stage · Confluence]
+  E --> F[구조적 계획 후보 · 위험 설명]
+  F --> G[한 신호씩 읽는 분석 문서]
+  E --> H[규칙별 Stage 성과 보고서]
+  B --> I[기존 신호 · 알림 흐름]
 ```
 
-Python 3와 Microsoft Edge가 필요하다. 설치 패키지는 Python 런타임을 포함하지만 현재 UI 호스트로 Microsoft Edge를 사용한다.
+## 화면과 현재 기능
 
-### 시장 데이터와 사용 설명서
+### I · 시장 관측
 
-처음부터 API 키 없이 yfinance를 통해 완료된 미국장 일봉을 조회한다. 우측 상단 톱니바퀴의 시장 데이터 설정에서 Alpaca historical SIP로 전환할 수 있으며, 이때만 API Key ID와 Secret Key가 필요하다. Alpaca 키는 `workstation.db`나 Git 저장소가 아닌 Windows DPAPI 암호화 파일에 저장된다.
+- 실제 의심·매수 후보 감지 기록을 날짜별로 표시합니다. 감시 목록 전체를 Stage 관찰 대상으로 자동 편입하지 않습니다.
+- `분석 문서 · 연구`를 켜면 한 감지 이벤트씩 이전/다음으로 읽습니다. 날짜·종목 필터를 따르며 같은 날 여러 전략이 감지된 경우 원본 전략을 선택할 수 있습니다.
+- 감지 문서는 선택한 **감지 거래일 기준**으로 가격 자료를 잘라 재현합니다. 과거 신호 화면을 오늘의 최신 상태로 오인하지 않도록 기준일을 표시합니다.
+- 종목명 옆 `기업 정보`와 `전략 성과`에 커서를 올리면 아래 방향 말풍선이 열립니다. 클릭하면 고정하고 닫기/Escape로 닫습니다. 버튼과 말풍선 사이 이동에는 짧은 유예를 둡니다. 화면 공간에 따라 macOS가 위치를 조정할 수 있습니다.
+- `기업 정보`는 최신 검토 자료이며 신호 발생 당시 기업 정보와는 구분됩니다.
+- `전략 성과`는 화면의 **선택 전략 + 현재 Stage + 분석 규칙 지문**에 일치하는 사례만 사용합니다. 최고 도달 Stage나 다른 전략의 전체 성과로 대체하지 않습니다.
+- 성과는 **이 종목 / 전체 종목** 세로 카드로 성공률, 평균 수익률, 평균 최대 하락·상승, 완료 표본 수를 표시합니다. 완료 표본 0건은 `—`, 30건 미만은 탐색용 안내를 표시합니다.
+- 기존 신호 카드·차트·일반 전략 성과 화면은 분석 문서를 끄면 계속 사용할 수 있습니다.
 
-톱니바퀴 옆 책 아이콘은 앱 사용 설명서를 연다. Swing과 Day의 각 탭, 주요 버튼, 데이터 백업 위치를 다섯 페이지로 나누어 안내하며 언제든 다시 열 수 있다.
+### 기존 전략 및 신호
 
-배포 설치 파일을 직접 빌드하려면 Python 3.10 이상, `requirements-dev.txt`, Inno Setup이 필요하다. Python이나 Inno Setup이 기본 경로에 없다면 각각 `TUJA_PYTHON`, `ISCC_PATH` 환경 변수로 실행 파일을 지정할 수 있다.
+| 전략 | 원본 역할 | 주요 파일 |
+|---|---|---|
+| Dynamic Swing Anchored VWAP | 기존 앵커·AVWAP 계산과 의심/회복/매수 조건 | [`engine.py`](macos/engine/engine.py), [`signals.py`](macos/engine/signals.py) |
+| 50·200일 Premium/Discount | 원본 경계와 접근·접촉 감지 | [`discount_signals.py`](macos/engine/discount_signals.py) |
+| Laser | 기존 EMA·RSI·Stochastic·MACD 조건 | [`laser_signals.py`](macos/engine/laser_signals.py) |
+| Harmonics | 기존 패턴·극점·독립 신호 | [`harmonics.py`](macos/engine/harmonics.py), [`harmonic_signals.py`](macos/engine/harmonic_signals.py) |
+| 스캔·통지 | 저장·중복 방지·전송 정책 | [`scan_watchlist.py`](macos/engine/scan_watchlist.py), [`notify_signals.py`](macos/engine/notify_signals.py), [`notification_policy.py`](macos/engine/notification_policy.py) |
 
-공개 서명 빌드는 Windows 인증서 저장소의 코드 서명 인증서 SHA-1 지문을 `TUJA_SIGN_CERT_SHA1`에 설정하고 `TUJA_REQUIRE_SIGNING=1`로 실행한다. 빌드 스크립트는 앱과 설치 파일을 SHA-256으로 서명하고 DigiCert 타임스탬프를 적용한 뒤 서명 상태가 `Valid`인지 검사한다.
+정확한 조건은 위 운영 소스가 원본입니다. 이번 분석 계층은 기존 CMF21과 Discount의 ATR200을 교체하지 않습니다. 신규 거리·군집·완충폭에는 ATR14를 별도로 사용합니다. 이번 업데이트 설치기는 운영 엔진 파일을 덮어쓰지 않습니다.
 
-## Apple 디바이스 이식 방향
+### 전략에 연결된 심층 분석
 
-Windows 구현의 데이터·도메인 로직과 UI 호스트를 분리하는 것이 우선이다.
+- **Primary / Secondary:** 원본 AVWAP·Discount/Premium 등은 원본 값을 그대로 보존합니다. EMA21/SMA200·일반 확정 Swing은 보조 근거입니다. 현재가보다 위/아래라는 이유만으로 지지·저항 확정을 선언하지 않습니다.
+- **Confluence:** 감지 원인인 Primary Level 주변의 가격 근거를 ATR14 거리로 비교합니다. 기준 원본 값, 인접 레벨, 폭, 출처를 유지하며 동일 가격의 중복 근거를 합칩니다.
+- **Location Lifecycle:** 원본 이벤트에 연결된 회차를 관찰하며 접촉 이후 반등해도 즉시 종료하지 않습니다. 현재 연구 설정은 10거래일이며 구조 무효화가 우선합니다. 원본 신호의 무효화와 분석 회차 무효화는 별개입니다.
+- **Stage:** 전략별 조건, 현재/최고 단계, 체류 기간, 근거, 상승·후퇴·무효화 이력을 관리합니다. Stage 0의 의미는 기존 전략의 출발 근거이며, 감지 당시 이미 충족된 후속 조건이 있으면 더 높은 단계로 표시될 수 있습니다.
+- **Confirmed Swing:** 일반 HH/HL/LH/LL에 발생일·확정일을 분리합니다. 기존 AVWAP 앵커와 하모닉스 극점을 대체하지 않습니다. 분석에는 해당 시점 이전에 확정된 일반 Swing만 사용합니다.
+- **지표 변화:** RSI·CMF·Stochastic·MACD의 현재값과 3/5거래일 변화·기울기를 보존합니다. 결측은 미충족과 구분합니다.
+- **매매 계획 후보:** 원본 핵심 가격대와 확정 구조에서 손절·목표 후보를 만들고 ATR14 완충폭, 가격 출처, 손익비, 최대 진입가를 표시합니다. 필요한 손익비를 맞추려고 목표가를 역산하지 않습니다.
+- **최대 진입가:** `(Target + RequiredRR × Stop) / (1 + RequiredRR)`. 손익비 충족은 기존 매수 신호를 새로 만드는 조건이 아닙니다.
+- **차트:** 실제 가격 차이에 비례하는 세로 축을 사용하고 관측 가격과 조건부 시나리오를 구분합니다. 점선은 가격·시간·확률 예측이 아닙니다.
 
-1. SQLite 스키마와 계산 규칙을 플랫폼 독립 코어로 고정한다.
-2. 가격·FRED·BLS·Fed 연결부를 명시적인 provider 계층으로 분리한다.
-3. 날짜는 UTC 저장, 거래소 시간대와 사용자 표시 시간대를 분리한다.
-4. macOS에서는 로컬 백엔드와 WKWebView 또는 네이티브 SwiftUI 셸을 검토한다.
-5. iPhone/iPad는 데스크톱 DB 직접 공유보다 암호화된 동기화·충돌 규칙을 먼저 설계한다.
-6. 앱 샌드박스의 Application Support에 DB를 저장하고 Keychain에는 인증정보만 둔다.
-7. 메뉴바, 창 종료 lifecycle, 백그라운드 갱신은 macOS/iOS 정책에 맞게 별도 구현한다.
-8. 기능 동등성보다 Today 확인·저널 입력·위험 알림 같은 모바일 핵심 흐름을 우선한다.
+### II · 투자 장부
 
-## 검증
+기존 Swing/Day 계획, 보유, 일지, 수익 분석을 유지합니다. Mac 화면은 로컬 장부 런타임을 연결하며 개인 데이터는 앱 번들 밖에 보관합니다. 이번 패키지는 장부 코드·DB를 교체하지 않습니다. 저장소 루트의 Python/Web 파일은 기존 장부 소스입니다.
 
-Python 단위·HTTP 통합 테스트와 JavaScript 문법 검사를 수행한다. 시장 데이터 보정, 현금 흐름, 포지션 lifecycle, 전략 통계, Exit Quality가 회귀 테스트에 포함된다.
+Portfolio Heat의 현재 평가액 기준 계산과 손절 미등록 위험 분리는 분석 모듈의 계산 기반으로 제공됩니다. **장부 전체와 자동 연결된 새 포트폴리오 위험 화면은 이번 버전에서 완료된 기능이 아닙니다.**
 
-## 면책
+### III · 전략 연구
 
-이 프로그램은 개인 기록·분석 도구이며 투자 자문, 매수·매도 권고 또는 수익 보장을 제공하지 않는다.
+기존 기회·위험 모델 연구와 별개로 **현재 Stage별 전략 성과 → 보고서 작성**을 추가했습니다.
 
-## 라이선스
+1. 저장된 일봉과 원본 감지 기록을 읽습니다. 새 가격 다운로드·신호 발송·주문은 하지 않습니다.
+2. 버튼을 누른 시점의 분석 코드와 설정으로 과거를 다시 재현합니다. LLM/API 토큰을 사용하지 않습니다.
+3. 원본 이벤트에 연결된 회차에서 **실제 관측된 정확한 Stage의 최초 발생**을 기록합니다. 1에서 3으로 건너뛰었다고 2의 표본을 만들지 않습니다.
+4. 같은 회차·같은 Stage는 한 번만 모집합니다. 서로 다른 Stage는 다른 집계이며 표본 간 상관이 있습니다.
+5. 다음 거래일 시가 진입, 2/10/20/21거래일 뒤 종가 평가, 매수·매도 각각 0.10% 비용을 적용합니다. 이는 체결 연구 가정이며 실제 주문이 아닙니다. 배당은 제외합니다.
+6. 화면 기준일 이후 종료되는 성과는 평가 대기로 처리합니다. 현재 화면의 신호 당일을 포함한 이후 새 관측 사례도 과거 성과에서 제외합니다.
+7. 분석 모듈·운영 지표 모듈의 내용 해시와 설정 해시로 규칙 ID를 만듭니다. 수동 버전 번호를 올리지 않아도 규칙 코드/설정 변경을 감지합니다.
+8. 화면 규칙과 보고서 규칙이 다르면 수치를 표시하지 않고 재작성을 안내합니다. 다시 작성하면 현재 규칙 결과로 교체하고 이전 결과는 규칙 ID별 보관본에 남깁니다.
 
-현재 오픈소스 라이선스를 부여하지 않았으며 모든 권리를 보유한다. 저장소가 공개되어도 저작권자의 명시적 허가 없이 복제·수정·재배포할 수 없다. 자세한 내용은 [LICENSE](LICENSE)를 참고한다.
+보고서 위치: `~/Library/Application Support/PulseDesk/research/stage-performance/`
+
+- `stage-performance.json`: 말풍선이 읽는 최신 보고서와 평가 행, 규칙 지문, 입력 해시, 오류 목록.
+- `REPORT.md`: 집계 방법과 처리 범위 요약.
+- `archive/<규칙 ID>/<작성 시각>.json`: 이전 결과 보관. 다른 규칙의 표본을 합치지 않습니다.
+
+현재 성과는 **저장된 감지 기록 연결 사례의 기술통계**입니다. 전 종목의 모든 과거 신호를 완전 복원한 표본 외 검증이 아닙니다. 특히 Laser/Harmonics는 제공된 원본 기록 날짜의 Stage만 평가하고 미기록일 전이를 보간하지 않습니다. 승률은 이 가정에서 비용 차감 후 양수 수익의 비율이며 미래 상승 확률이 아닙니다. 실제 계좌의 체결·세금·유동성·갭 위험까지 재현하지 않습니다.
+
+### IV · 기업 정보
+
+사업 설명, 성장 동력, 위험, 실적 일정, 검토 질문·출처·검토일, 메모와 스크리닝 목록 관리 기능을 제공합니다. 목록 교체와 JSON 가져오기에는 미리보기 절차가 있습니다. 최신 기업 정보는 역사적 신호의 당시 자료와 혼합하지 않습니다.
+
+## 구현 파일 지도
+
+| 기능 | 파일 |
+|---|---|
+| 앱 진입·관측 연대기·감지 이벤트 필터 | [`macos/Sources/MarketDesk.swift`](macos/Sources/MarketDesk.swift) |
+| 한 신호씩 읽는 문서·Stage·차트·계획 | [`DecisionDocument.swift`](macos/Sources/DecisionDocument.swift) |
+| Stage 성과 말풍선·보고서 버튼·백그라운드 작업 | [`StagePerformance.swift`](macos/Sources/StagePerformance.swift) |
+| 기업 설명·공용 말풍선 위치/내용 | [`SignalInformation.swift`](macos/Sources/SignalInformation.swift) |
+| 호버 지연·고정·닫기 상태 | [`SignalInfoPresentation.swift`](macos/Sources/SignalInfoPresentation.swift) |
+| 기존 성과 계산·비교 카드 | [`PerformanceData.swift`](macos/Sources/PerformanceData.swift), [`PerformanceViews.swift`](macos/Sources/PerformanceViews.swift) |
+| 기존 차트·기업 정보·연구 화면 | [`ChartFolio.swift`](macos/Sources/ChartFolio.swift), [`CompanyIntelligence.swift`](macos/Sources/CompanyIntelligence.swift), [`StrategyLab.swift`](macos/Sources/StrategyLab.swift) |
+| 양피지·잉크·목재 시각 요소 | [`DeskMaterials.swift`](macos/Sources/DeskMaterials.swift) |
+| 장부 연결 | [`InvestmentLedger.swift`](macos/Sources/InvestmentLedger.swift), 기존 `server.py` / `web/` |
+| 원본 자료를 읽어 문서 JSON 생성 | [`macos/Resources/decision_data.py`](macos/Resources/decision_data.py) |
+| Stage 보고서 전체 재계산·저장 | [`macos/Resources/stage_report.py`](macos/Resources/stage_report.py) |
+| 원본 출력/이벤트 Adapter·기준점 군집 | [`adapter.py`](macos/engine/decision_support/adapter.py) |
+| 과거 재현과 전략별 문서 조립 | [`analyzer.py`](macos/engine/decision_support/analyzer.py) |
+| 관찰 회차·Stage 전이·가격 후보 | [`overlay.py`](macos/engine/decision_support/overlay.py) |
+| 연구 설정·변화량·확정 Swing·손익비 | [`core.py`](macos/engine/decision_support/core.py) |
+| 이벤트 선택·다른 이벤트 대체 방지 | [`selection.py`](macos/engine/decision_support/selection.py) |
+| Stage별 표본·가상 성과 | [`performance.py`](macos/engine/decision_support/performance.py) |
+| 코드/설정 변경 자동 식별 | [`ruleset.py`](macos/engine/decision_support/ruleset.py) |
+| 독립 연구 저장소·위험 계산 | [`store.py`](macos/engine/decision_support/store.py), [`risk.py`](macos/engine/decision_support/risk.py) |
+| 재현 실행·테스트 | [`cli.py`](macos/engine/decision_support/cli.py), [`tests/`](macos/engine/tests) |
+| 소스 빌드·설치 검증·백업/복구 | [`build_app.py`](macos/build_app.py), [`update.py`](macos/update.py) |
+
+`Resources/*Lab*`는 기존 연구 도구의 소스입니다. 개인/고정 연구 가격 데이터는 GitHub와 배포 파일에 포함하지 않습니다. 기존 설치본의 해당 데이터는 로컬 업데이트 중 보존됩니다.
+
+## 검증과 제한
+
+- 기존 설치 엔진과 개발본의 핵심 전략·통지 파일 9개가 동일함을 확인했습니다.
+- 동일 저장 입력 76종목에서 기존 AVWAP/Swing/Discount 전체 시계열과 Laser/Harmonics 최신 결과를 비교해 동일성을 확인했습니다. Laser/Harmonics의 모든 과거 접두 시점 검증까지 완료했다는 의미는 아닙니다.
+- MSFT/EOG/ADSK/DECK의 원본 이벤트와 핵심 레벨 연결, 군집의 원본값 보존, 구조적 후보 출처를 점검했습니다.
+- 이번 Stage 모집 테스트는 정확한 단계 구분, 동일 회차 중복 방지, 다음 시가·비용 계산, 미완료 null 처리를 검증합니다.
+- Mac에서 보고서 버튼으로 46종목·2,968개 기간별 평가 행을 생성하고 오류 0건을 확인했습니다. 행 수는 독립 거래 수가 아닙니다. 각 관측을 여러 평가 기간으로 계산합니다.
+- 기존 전체 테스트에는 기준 설치본에서도 재현되는 실패가 있습니다(시장 브리핑 테스트와 오래된 필드 기대값 등). 모든 테스트가 통과한 안정판으로 표현하지 않으며 베타로 배포합니다.
+- 연구 임계값·가중치의 투자 유효성, 표본 외 성과, 공급자 수정주가의 완전한 일치, 모든 종목의 이벤트 역사는 검증 완료 상태가 아닙니다.
+- 자동 전략 코드 생성, Stage 성과를 이용한 운영 신호 자동 수정, 자동 주문은 구현하지 않습니다.
+
+## 개발 및 테스트
+
+```bash
+python3 macos/build_app.py
+PYTHONPATH=macos/engine python3 -m unittest discover -s macos/engine/tests -p 'test_stage_performance.py'
+PYTHONPATH=macos/engine python3 -m unittest discover -s macos/engine/tests -p 'test_*overlay*.py'
+```
+
+빌드에는 Xcode Command Line Tools가 필요합니다. 실행은 기존 PulseDesk Python 런타임을 사용합니다. 의존성은 [`macos/engine/requirements-lock.txt`](macos/engine/requirements-lock.txt)를 참고하세요. 운영 데이터와 설정을 샘플로 덮어쓰지 마세요.
+
+## 데이터와 배포
+
+운영 신호/가격 자료: `~/Library/Application Support/PulseDesk/engine/data/`. 장부 데이터와 연구 결과도 앱 외부의 PulseDesk 지원 폴더에 저장됩니다. API 키·Telegram 인증정보는 릴리스에 포함하지 않습니다. 업데이트는 앱과 DB 보관본을 만들고 앱 교체 실패 시 이전 앱으로 되돌립니다. 기존 엔진·스케줄러·원장은 수정하지 않습니다.
+
+앱은 개인용 ad-hoc 서명이며 Apple Developer ID 서명·공증은 없습니다. 설치 도구는 macOS 보안 설정을 우회하거나 변경하지 않습니다.
