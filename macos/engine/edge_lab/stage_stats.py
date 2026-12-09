@@ -10,6 +10,10 @@ stage was reached:
   stage 4  entries, from the entry price
   stage 5  the managed trade (stop or 20 sessions); key 'rule' instead of N
 
+Stages 2-4 also get key 'plan': the same entry traded with the episode's own plan,
+exit at whichever comes first of the stop, T1 or the close of the 20th session (stop
+first when both are touched in one bar). Those cells add hit_t1 / hit_stop shares.
+
 Success = return after 10bps per side > 0. Overlapping trades are not removed, so
 these are descriptive rates, not a validation (see edge_lab stage_study for that).
 
@@ -29,16 +33,19 @@ from .stages import RULES, TickerData, run_episode
 
 HORIZONS = (2, 10, 20)
 STRATEGIES = ('Discount 50', 'Discount 200', 'Swing AVWAP', 'Harmonics')
-VERSION = 'stage-v2-stats-2'
+VERSION = 'stage-v2-stats-3'
+PLAN_DAYS = 20
 MIN_EXACT = 10  # exact gauge keys with fewer cases are dropped from the bundled file
 
 
 def _empty():
-    return dict(n=0, wins=0, ret=0.0, gain=0.0, draw=0.0)
+    return dict(n=0, wins=0, ret=0.0, gain=0.0, draw=0.0, tgt=0, stp=0)
 
 
-def _add(acc, ret, gain, draw):
+def _add(acc, ret, gain, draw, how=None):
     acc['n'] += 1
+    acc['tgt'] += how == 'target'
+    acc['stp'] += how == 'stop'
     acc['wins'] += ret > 0
     acc['ret'] += ret
     acc['gain'] += gain
@@ -56,6 +63,35 @@ def hold(bars, entry_index, entry_price, days, cost_bps=10):
     return (bars[x]['close'] * (1 - cost) / buy - 1,
             max(b['high'] for b in window) / buy - 1,
             min(b['low'] for b in window) / buy - 1)
+
+
+def plan_trade(bars, entry_index, entry_price, stop, t1, days=PLAN_DAYS, cost_bps=10):
+    """Enter at entry_price on bar entry_index; exit at the stop, T1 or the close of bar
+    entry_index + days, whichever comes first. Returns (ret, gain, draw, how) or None."""
+    e, x = entry_index, entry_index + days
+    if (entry_price is None or stop is None or t1 is None or e < 0 or x >= len(bars)
+            or not stop < entry_price < t1):
+        return None
+    cost = cost_bps / 10000
+    buy = entry_price * (1 + cost)
+    hi, lo = entry_price, entry_price
+    for d in range(e, x + 1):
+        b = bars[d]
+        hi, lo = max(hi, b['high']), min(lo, b['low'])
+        if d > e and b['open'] <= stop:
+            price, how = b['open'], 'stop'
+        elif b['low'] <= stop:
+            price, how = stop, 'stop'
+        elif d > e and b['open'] >= t1:
+            price, how = b['open'], 'target'
+        elif b['high'] >= t1:
+            price, how = t1, 'target'
+        elif d == x:
+            price, how = b['close'], 'time'
+        else:
+            continue
+        return price * (1 - cost) / buy - 1, hi / buy - 1, lo / buy - 1, how
+    return None
 
 
 def ticker_stats(data, signals, start=200, rules=RULES, gauge=False):
@@ -98,6 +134,14 @@ def ticker_stats(data, signals, start=200, rules=RULES, gauge=False):
             continue
         i = sig['index']
         nxt = bars[i + 1]['open'] if i + 1 < len(bars) else None
+        r3 = ep.reaction
+        o3 = bars[r3 + 1]['open'] if r3 is not None and r3 + 1 < len(bars) else None
+        if ep.stage >= 2:
+            put(ep.strategy, 2, 'plan', plan_trade(bars, i + 1, nxt, ep.stop, ep.t1), i)
+        if r3 is not None:
+            put(ep.strategy, 3, 'plan', plan_trade(bars, r3 + 1, o3, ep.stop, ep.t1), r3)
+        if ep.entry_session is not None:
+            put(ep.strategy, 4, 'plan', plan_trade(bars, ep.entry_index, ep.entry, ep.stop, ep.t1), ep.entry_index - 1)
         for d in HORIZONS:
             put(ep.strategy, 1, d, hold(bars, i + 1, nxt, d), i)
             if ep.stage >= 2:
@@ -116,6 +160,46 @@ def ticker_stats(data, signals, start=200, rules=RULES, gauge=False):
     if g is not None:
         out['_gauge'] = split
     return out
+
+
+def ticker_cases(data, signals, rules=RULES, limit=25, before=5, after=25):
+    """This ticker's past episodes, newest first (at most `limit` per strategy), for the app's case list.
+
+    Each case: strategy, signal date, stage reached, outcome, plan levels, the plan
+    trade from the furthest entry reached (4: actual entry, 3: after the reaction bar,
+    2: after the signal) and a short close path (dates/closes) for a mini chart."""
+    bars, out = data.bars, []
+    for sig in signals:
+        ep = run_episode(data, sig, rules)
+        if ep.outcome == 'incomplete':
+            continue
+        i = sig['index']
+        if ep.entry_session is not None:
+            at, e, price = 4, ep.entry_index, ep.entry
+        elif ep.reaction is not None and ep.reaction + 1 < len(bars):
+            at, e, price = 3, ep.reaction + 1, bars[ep.reaction + 1]['open']
+        elif ep.stage >= 2 and i + 1 < len(bars):
+            at, e, price = 2, i + 1, bars[i + 1]['open']
+        else:
+            at, e, price = None, None, None
+        trade = plan_trade(bars, e, price, ep.stop, ep.t1) if at else None
+        plain = hold(bars, i + 1, bars[i + 1]['open'], PLAN_DAYS) if i + 1 < len(bars) else None
+        lo, hi = max(0, i - before), min(len(bars), i + after + 1)
+        r = lambda x: None if x is None else round(x, 4)
+        out.append(dict(strategy=ep.strategy, session=data.dates[i], stage=ep.stage, outcome=ep.outcome,
+                        stop=r(ep.stop), t1=r(ep.t1), entry_stage=at,
+                        entry_session=data.dates[e] if at else None, entry=r(price) if at else None,
+                        plan=dict(ret=r(trade[0]), how=trade[3]) if trade else None,
+                        hold20=r(plain[0]) if plain else None,
+                        path=dict(start=data.dates[lo], signal=i - lo, entry=(e - lo) if at else None,
+                                  close=[r(b['close']) for b in bars[lo:hi]])))
+    out.sort(key=lambda c: c['session'], reverse=True)
+    kept, seen = [], {}
+    for c in out:  # newest `limit` per strategy
+        seen[c['strategy']] = seen.get(c['strategy'], 0) + 1
+        if seen[c['strategy']] <= limit:
+            kept.append(c)
+    return kept
 
 
 def merge(total, part):
@@ -139,11 +223,14 @@ def merge(total, part):
     return total
 
 
-def _cell(a):
+def _cell(a, plan=False):
     n = a['n']
     r = lambda x: round(x, 5)
-    return dict(n=n, win=r(a['wins'] / n) if n else None, mean=r(a['ret'] / n) if n else None,
-                gain=r(a['gain'] / n) if n else None, draw=r(a['draw'] / n) if n else None)
+    out = dict(n=n, win=r(a['wins'] / n) if n else None, mean=r(a['ret'] / n) if n else None,
+               gain=r(a['gain'] / n) if n else None, draw=r(a['draw'] / n) if n else None)
+    if plan:
+        out.update(hit_t1=r(a['tgt'] / n) if n else None, hit_stop=r(a['stp'] / n) if n else None)
+    return out
 
 
 def finish(total):
@@ -154,7 +241,7 @@ def finish(total):
             continue
         for k, cells in stages.items():
             for key, a in cells.items():
-                out.setdefault(s, {}).setdefault(k, {})[key] = _cell(a)
+                out.setdefault(s, {}).setdefault(k, {})[key] = _cell(a, key == 'plan')
     return out
 
 
@@ -164,7 +251,7 @@ def finish_gauge(total, min_exact=0):
     for s, stages in (total.get('_gauge') or {}).items():
         for k, horizons in stages.items():
             for h, cells in horizons.items():
-                kept = {key: _cell(a) for key, a in cells.items()
+                kept = {key: _cell(a, h == 'plan') for key, a in cells.items()
                         if not (key.startswith('x:') and a['n'] < min_exact)}
                 out.setdefault(s, {}).setdefault(k, {})[h] = kept
     return out

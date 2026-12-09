@@ -127,3 +127,46 @@ class GaugeSplitTests(unittest.TestCase):
         g = view['stats']['gauge']
         self.assertEqual(len(g['keys']), 3)
         self.assertTrue(g['keys'][0].startswith('x:') and len(g['keys'][0]) == 11)
+
+
+class PlanTradeTests(unittest.TestCase):
+    def rows(self, spec):
+        return [dict(date=str(i), open=o, high=h, low=l, close=c, volume=1) for i, (o, h, l, c) in enumerate(spec)]
+
+    def test_target_first(self):
+        from edge_lab.stage_stats import plan_trade
+        rows = self.rows([(10, 10, 10, 10), (10, 13, 9.5, 12)] + [(12, 12, 12, 12)] * 21)
+        ret, gain, draw, how = plan_trade(rows, 1, 10.0, 9.0, 12.0, cost_bps=0)
+        self.assertEqual(how, 'target')
+        self.assertAlmostEqual(ret, 0.2)
+
+    def test_stop_wins_same_bar_and_gap(self):
+        from edge_lab.stage_stats import plan_trade
+        rows = self.rows([(10, 10, 10, 10), (10, 13, 8, 12)] + [(12, 12, 12, 12)] * 21)
+        self.assertEqual(plan_trade(rows, 1, 10.0, 9.0, 12.0, cost_bps=0)[3], 'stop')
+        rows = self.rows([(10, 10, 10, 10), (10, 10.5, 9.5, 10), (8, 8.5, 7.5, 8)] + [(8, 8, 8, 8)] * 20)
+        ret, _, _, how = plan_trade(rows, 1, 10.0, 9.0, 12.0, cost_bps=0)
+        self.assertEqual(how, 'stop')
+        self.assertAlmostEqual(ret, -0.2)  # gap below the stop fills at the open
+
+    def test_time_exit_and_invalid(self):
+        from edge_lab.stage_stats import plan_trade
+        rows = self.rows([(10, 10.5, 9.5, 10)] * 22)
+        self.assertEqual(plan_trade(rows, 1, 10.0, 9.0, 12.0)[3], 'time')
+        self.assertIsNone(plan_trade(rows, 1, 10.0, 10.5, 12.0))  # entry below stop
+        self.assertIsNone(plan_trade(rows, 5, 10.0, 9.0, 12.0))   # window not finished
+
+    def test_plan_cells_and_cases(self):
+        view = stage_view(bars('AVGO'), with_stats=True)
+        stats = view['stats']['stats']
+        for strategy, stages in stats.items():
+            for k in ('2', '3', '4'):
+                cell = stages.get(k, {}).get('plan')
+                if cell and cell['n']:
+                    self.assertLessEqual(cell['hit_t1'] + cell['hit_stop'], 1.0 + 1e-9)
+                    self.assertLessEqual(cell['n'], stages[k]['20']['n'])
+        cases = view['stats']['cases']
+        self.assertTrue(cases)
+        self.assertEqual([c['session'] for c in cases], sorted((c['session'] for c in cases), reverse=True))
+        for c in cases:
+            self.assertLess(c['path']['signal'], len(c['path']['close']))
