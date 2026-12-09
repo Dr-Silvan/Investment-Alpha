@@ -43,8 +43,14 @@ def main():
             shutil.copytree(PACKAGE/APP.name,stage,symlinks=True)
             # Private/frozen research datasets are retained locally, never distributed.
             resources=APP/'Contents/Resources'
+            # Data of labs still shipped stays beside them; data of retired labs moves to
+            # PulseDesk/research/lab-data so nothing personal is left only inside the app.
             for data in resources.glob('*/data'):
-                if data.is_dir():shutil.copytree(data,stage/'Contents/Resources'/data.relative_to(resources),dirs_exist_ok=True)
+                if not data.is_dir():continue
+                if (PACKAGE/APP.name/'Contents/Resources'/data.parent.name).is_dir():
+                    shutil.copytree(data,stage/'Contents/Resources'/data.relative_to(resources),dirs_exist_ok=True)
+                else:
+                    shutil.copytree(data,BASE/'research/lab-data'/data.parent.name,dirs_exist_ok=True)
             subprocess.run(['codesign','--force','--deep','--sign','-',str(stage)],check=True)
             subprocess.run(['codesign','--verify','--deep','--strict',str(stage)],check=True)
             APP.rename(old);swapped=True;stage.rename(APP)
