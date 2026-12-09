@@ -45,7 +45,19 @@ struct Snapshot: Codable {
     let latestMarket:MarketOverview?
     let briefing:BriefingState?
     let valuations:[String:PriceLevel]?
-    let ok:Bool; let notificationsEnabled:Bool; let engineRegistered:Bool; let engineEnabled:Bool; let nextDue:String; let lastSession:String; let lastCompleted:String; let lastCompletedAt:String; let failedTickers:[String]; let stocks:[Stock]; let events:[Signal]; let history:[StockHistory]; let generatedAt:String
+    let ok:Bool
+    let notificationsEnabled:Bool
+    let engineRegistered:Bool
+    let engineEnabled:Bool
+    let nextDue:String
+    let lastSession:String
+    let lastCompleted:String
+    let lastCompletedAt:String
+    let failedTickers:[String]
+    let stocks:[Stock]
+    let events:[Signal]
+    let history:[StockHistory]
+    let generatedAt:String
     func sameContent(as other:Snapshot)->Bool {
         [ok,notificationsEnabled,engineRegistered,engineEnabled] == [other.ok,other.notificationsEnabled,other.engineRegistered,other.engineEnabled]
         && [nextDue,lastSession,lastCompleted,lastCompletedAt] == [other.nextDue,other.lastSession,other.lastCompleted,other.lastCompletedAt]
@@ -80,7 +92,7 @@ struct MarketWeatherCard:View {
                     HStack(alignment:.firstTextBaseline) {
                         Text("현재 시장 상황").font(.system(size:13,weight:.semibold))
                         Spacer()
-                        if let m=market {Text("미국 "+m.session+" 마감").font(.system(size:10,design:.monospaced)).foregroundStyle(Desk.muted)}
+                        if let m=market {Text("미국 "+m.session+" 마감").font(.system(size:11,design:.monospaced)).foregroundStyle(Desk.muted)}
                     }
                     Text(market?.headline ?? "분석 준비 중").font(.system(size:24,weight:.semibold,design:.serif)).foregroundStyle(tint)
                     Text(market?.message ?? "장 마감 후 확보한 자료로 시장 상황을 정리합니다.")
@@ -95,7 +107,7 @@ struct MarketWeatherCard:View {
                             Text(m.basis ?? "확보된 자료 기준").font(.system(size:11,weight:.semibold))
                             if let history=m.history {Text(history).font(.system(size:11))}
                             Text(m.summary).font(.system(size:12)).lineSpacing(4)
-                            Text(m.details).font(.system(size:10,design:.monospaced)).lineSpacing(3)
+                            Text(m.details).font(.system(size:11,design:.monospaced)).lineSpacing(3)
                         }
                         if let previous=historical {Divider();Text("선택한 과거 기록의 시장 근거\n"+previous).font(.system(size:11)).lineSpacing(3)}
                     }.frame(maxWidth:.infinity,alignment:.leading).textSelection(.enabled)
@@ -212,7 +224,7 @@ struct SignalCard: View {
             if let summary=signal.supplementalSummary,!summary.isEmpty {
                 VStack(alignment:.leading,spacing:7) {
                     Text(summary).font(.system(size:13,weight:.medium)).lineSpacing(4)
-                    Text(signal.evidenceOrigin ?? "보조 분석").font(.system(size:10)).foregroundStyle(Desk.muted)
+                    Text(signal.evidenceOrigin ?? "보조 분석").font(.system(size:11)).foregroundStyle(Desk.muted)
                 }.padding(12).frame(maxWidth:.infinity,alignment:.leading).background(Desk.green.opacity(0.06))
             }
             if let context=signal.supplementalContext, !context.isEmpty {
@@ -229,10 +241,10 @@ struct SignalCard: View {
             if let details=signal.supplementalDetails, !details.isEmpty {
                 DisclosureGroup("보조 분석 · 값과 판단 기준") {
                     if let version=signal.evidenceVersion {
-                        Text("\(version) · \(signal.evidenceSession ?? signal.session)").font(.system(size:10,design:.monospaced))
+                        Text("\(version) · \(signal.evidenceSession ?? signal.session)").font(.system(size:11,design:.monospaced))
                     }
                     if let computed=signal.evidenceComputedAt,!computed.isEmpty {
-                        Text("분석 시각: "+computed).font(.system(size:10,design:.monospaced))
+                        Text("분석 시각: "+computed).font(.system(size:11,design:.monospaced))
                     }
                     Text(details).font(.system(size:11,design:.monospaced)).foregroundStyle(Desk.muted)
                         .textSelection(.enabled).fixedSize(horizontal:false,vertical:true)
@@ -241,7 +253,7 @@ struct SignalCard: View {
             if let market=signal.marketSummary,signal.marketSession==signal.session {
                 DisclosureGroup("감지 당시 시장 · 근거와 출처") {
                     Text(market).font(.system(size:11)).foregroundStyle(Desk.muted).lineSpacing(3)
-                    if let details=signal.marketDetails {Text(details).font(.system(size:10,design:.monospaced)).textSelection(.enabled)}
+                    if let details=signal.marketDetails {Text(details).font(.system(size:11,design:.monospaced)).textSelection(.enabled)}
                 }.font(.system(size:11))
             }
             Button("도표 펼치기 ↗",action:open).buttonStyle(.plain).font(.system(size:11,weight:.semibold)).foregroundStyle(tint)
@@ -279,6 +291,7 @@ struct DeskView: View {
     @State private var pendingRemoval:Stock?
     @State private var chartRequest:ChartRequest?
     @AppStorage("deskSound") private var deskSound=true
+    @AppStorage("showWatchlist") private var showWatchlist=true
     var visible:[Signal] {(model.data?.events ?? []).filter{decisionPreview ? $0.scope=="live" : (evidenceScope=="all" || $0.scope==evidenceScope)}.filter{selectedTicker==nil || $0.ticker==selectedTicker}}
     var dates:[String] {Array(Set(visible.map{$0.session})).sorted(by:>)}
     var cards:[Signal] {visible.filter{selectedDate==nil || $0.session==selectedDate}}
@@ -306,20 +319,29 @@ struct DeskView: View {
                 Button {deskPage=2} label:{Label("III · 전략 연구",systemImage:"chart.xyaxis.line").padding(.horizontal,16).padding(.vertical,9).background(deskPage==2 ? Desk.parchment:Desk.wood).foregroundStyle(deskPage==2 ? Desk.ink:Desk.parchment)}.keyboardShortcut("3",modifiers:.command).help("⌘3")
                 Button {deskPage=3} label:{Label("IV · 기업 정보",systemImage:"building.2").padding(.horizontal,16).padding(.vertical,9).background(deskPage==3 ? Desk.parchment:Desk.wood).foregroundStyle(deskPage==3 ? Desk.ink:Desk.parchment)}.keyboardShortcut("4",modifiers:.command).help("⌘4")
                 Spacer()
-                if deskPage==0 {Toggle("분석 문서 · 연구",isOn:$decisionPreview).toggleStyle(.switch).foregroundStyle(Desk.paper).frame(width:190)}
+                if deskPage==0 {
+                    Toggle("분석 문서 · 연구",isOn:$decisionPreview).toggleStyle(.switch).foregroundStyle(Desk.paper).frame(width:190)
+                    Button {showWatchlist.toggle()} label:{Image(systemName:"sidebar.right").font(.system(size:16)).foregroundStyle(Desk.parchment)}
+                        .keyboardShortcut("l",modifiers:[.command,.shift]).help(showWatchlist ? "감시 목록 접기 (⇧⌘L)":"감시 목록 펼치기 (⇧⌘L)")
+                        .accessibilityLabel(showWatchlist ? "감시 목록 접기":"감시 목록 펼치기")
+                }
             }.buttonStyle(.plain).padding(.horizontal,22).padding(.bottom,8)
             if deskPage==3 {CompanyWorkspace(model:model)} else if deskPage==2 {StrategyLabView()} else if deskPage==1 {InvestmentLedger(host:ledgerHost)} else {
             HStack(alignment:.top,spacing:18) {
                 timeline.frame(width:205).clipShape(RoundedRectangle(cornerRadius:5))
                     .overlay(RoundedRectangle(cornerRadius:5).stroke(Color(hex:0x806F4B),lineWidth:1))
-                VStack(spacing:0){PaperRoll();if decisionPreview {DecisionWorkspace(events:cards.filter{$0.scope=="live"}.sorted{a,b in a.session != b.session ? a.session>b.session:a.buy != b.buy ? a.buy:a.id<b.id},companies:model.data?.companyIntelligence?.companies ?? []).id((selectedDate ?? "all")+"|"+(selectedTicker ?? "all"))} else {center};PaperRoll()}.frame(maxWidth:.infinity,maxHeight:.infinity)
-                watchlist.frame(width:245)
+                VStack(spacing:0){PaperRoll()
+                if decisionPreview {DecisionWorkspace(events:cards.filter{$0.scope=="live"}
+                    .sorted{a,b in a.session != b.session ? a.session>b.session:a.buy != b.buy ? a.buy:a.id<b.id},companies:model.data?.companyIntelligence?.companies ?? [])
+                    .id((selectedDate ?? "all")+"|"+(selectedTicker ?? "all"))} else {center}
+                PaperRoll()}.frame(maxWidth:.infinity,maxHeight:.infinity)
+                if showWatchlist {watchlist.frame(width:245)}
             }.padding(.horizontal,22).padding(.top,8).padding(.bottom,18).frame(maxHeight:.infinity)
             }
             footer
         }
         .background{DeskSurface().ignoresSafeArea()}.foregroundStyle(Desk.ink).tint(Desk.green)
-        .frame(minWidth:1160,minHeight:760)
+        .frame(minWidth:showWatchlist || deskPage != 0 ? 1160:900,minHeight:760)
         .onAppear {model.start()}
         .overlay {
             if let request=chartRequest {
@@ -345,7 +367,7 @@ struct DeskView: View {
         VStack(spacing:0) {
             HStack(spacing:18) {
                 ZStack {Circle().stroke(Desk.parchment.opacity(0.4),lineWidth:1).frame(width:48,height:48);Image(systemName:"waveform.path.ecg").font(.system(size:23,weight:.light))}.foregroundStyle(Desk.parchment)
-                VStack(alignment:.leading,spacing:6){Text("주식 관측소").font(.system(size:28,weight:.regular,design:.serif)).tracking(3);Text("THE NIGHT OBSERVATORY  /  시장 관측 장부").font(.system(size:10,design:.monospaced)).tracking(1.2).opacity(0.65)}
+                VStack(alignment:.leading,spacing:6){Text("주식 관측소").font(.system(size:28,weight:.regular,design:.serif)).tracking(3);Text("THE NIGHT OBSERVATORY  /  시장 관측 장부").font(.system(size:11,design:.monospaced)).tracking(1.2).opacity(0.65)}
                 Spacer()
                 Button {showSettings=true} label:{Image(systemName:"gearshape").font(.system(size:18))}.buttonStyle(.plain).accessibilityLabel("설정").keyboardShortcut(",",modifiers:.command).help("설정 (⌘,)")
                 DeskOrnament()
@@ -353,14 +375,16 @@ struct DeskView: View {
                 DeskBell(enabled:model.data?.notificationsEnabled==true,loading:model.busy || model.data==nil){model.toggleNotifications()}
             }.foregroundStyle(Desk.parchment).padding(.horizontal,30).padding(.top,18).padding(.bottom,10)
             if model.previewPath != nil {Text("개발 미리보기 · 검증 자료 · 운영 설정과 알림에 연결되지 않음").font(.system(size:11,weight:.medium)).foregroundStyle(Desk.parchment).padding(.bottom,8)}
-            if !model.error.isEmpty {HStack{Text(model.error).textSelection(.enabled);Spacer();Button("닫기"){model.error=""}}.font(.system(size:12)).padding(10).background(Desk.sheet).foregroundStyle(Desk.red).padding(.horizontal,22)}
+            if !model.error.isEmpty {HStack{Label(model.error,systemImage:"exclamationmark.triangle.fill").textSelection(.enabled);Spacer();Button("닫기"){model.error=""}}.font(.system(size:13,weight:.semibold)).padding(12).background(Desk.sheet).overlay(alignment:.leading){Rectangle().fill(Desk.red).frame(width:4)}.foregroundStyle(Desk.red).padding(.horizontal,22)}
             if !model.notice.isEmpty {HStack{Text(model.notice);Spacer();Button("닫기"){model.notice=""}}.font(.system(size:12)).padding(10).background(Desk.sheet).padding(.horizontal,22)}
         }
     }
     var timeline:some View {
         VStack(alignment:.leading,spacing:0) {
             VStack(alignment:.leading,spacing:8){Text("I  /  CHRONICLE").font(.system(size:11,weight:.medium,design:.monospaced)).tracking(1.6).foregroundStyle(Desk.parchment);Text("관측 연대기").font(.system(size:17,weight:.bold))}.padding(22)
-            Button {selectedDate=nil} label:{HStack{Text("전체 날짜");Spacer();Text("\(visible.count)")}.font(.system(size:12,weight:.medium)).padding(12).background(selectedDate==nil ? Desk.parchment:Color.clear).foregroundStyle(selectedDate==nil ? Desk.timber:Desk.parchment)}.buttonStyle(.plain).padding(.horizontal,12)
+            Button {selectedDate=nil} label:{HStack{Text("전체 날짜")
+            Spacer()
+            Text("\(visible.count)")}.font(.system(size:12,weight:.medium)).padding(12).background(selectedDate==nil ? Desk.parchment:Color.clear).foregroundStyle(selectedDate==nil ? Desk.timber:Desk.parchment)}.buttonStyle(.plain).padding(.horizontal,12)
             ScrollView {
                 LazyVStack(alignment:.leading,spacing:0) {
                     ForEach(dates,id:\.self) {day in
@@ -368,7 +392,9 @@ struct DeskView: View {
                         Button {selectedDate=day} label:{
                             HStack(alignment:.top,spacing:12) {
                                 VStack(spacing:0){Circle().fill(Desk.parchment).frame(width:9,height:9);Rectangle().fill(Desk.timberLine).frame(minWidth:1,maxWidth:1,minHeight:53)}
-                                VStack(alignment:.leading,spacing:7){Text(day).font(.system(size:12,weight:.bold,design:.monospaced));Text(events.prefix(3).map{"\($0.ticker) \($0.label)"}.joined(separator:"\n")).font(.system(size:11)).lineSpacing(4).foregroundStyle(Desk.parchment);if events.count>3 {Text("외 \(events.count-3)건").font(.system(size:11)).foregroundStyle(Desk.parchment)}}
+                                VStack(alignment:.leading,spacing:7){Text(day).font(.system(size:12,weight:.bold,design:.monospaced))
+                                Text(events.prefix(3).map{"\($0.ticker) \($0.label)"}.joined(separator:"\n")).font(.system(size:11)).lineSpacing(4).foregroundStyle(Desk.parchment)
+                                if events.count>3 {Text("외 \(events.count-3)건").font(.system(size:11)).foregroundStyle(Desk.parchment)}}
                                 Spacer(minLength:0)
                             }.padding(.horizontal,16).padding(.top,14).padding(.bottom,8).background(selectedDate==day ? Color.white.opacity(0.08):Color.clear).overlay(alignment:.leading){if selectedDate==day {Rectangle().fill(Desk.parchment).frame(width:3)}}
                         }.buttonStyle(.plain)
@@ -426,16 +452,22 @@ struct DeskView: View {
                         }.font(.system(size:12,weight:.medium)).padding(14).background(Desk.ink.opacity(0.04))
                     }
                     if evidenceScope=="live" {
-                        Text("과거 재계산 기록은 ‘재분석’에 보관되어 있습니다.").font(.system(size:10)).foregroundStyle(Desk.muted)
+                        Text("과거 재계산 기록은 ‘재분석’에 보관되어 있습니다.").font(.system(size:11)).foregroundStyle(Desk.muted)
                     }
                     ForEach(Array(displayed.enumerated()),id:\.element.id) {index,signal in
                         if index==0 || displayed[index-1].session != signal.session {
                             HStack {Rectangle().fill(Desk.line).frame(height:1);Text(signal.session).font(.system(size:11,design:.monospaced)).foregroundStyle(Desk.muted);Rectangle().fill(Desk.line).frame(height:1)}.padding(.vertical,5)
                         }
-                        SignalCard(signal:signal,valuation:model.data?.valuations?[signal.ticker],performance:model.data?.performance,company:model.data?.companyIntelligence?.companies.first(where:{$0.ticker==signal.ticker}),openPerformance:{chartRequest=ChartRequest(symbol:signal.ticker,session:signal.session,reason:signal.cause,recalculated:signal.recalculated,showPerformance:true,strategy:signal.kind=="HARMONIC_BUY_CANDIDATE" ? "Harmonics":nil)}){chartRequest=ChartRequest(symbol:signal.ticker,session:signal.session,reason:signal.cause,recalculated:signal.recalculated,strategy:signal.kind=="HARMONIC_BUY_CANDIDATE" ? "Harmonics":nil)}
+                        SignalCard(signal:signal,valuation:model.data?.valuations?[signal.ticker],performance:model.data?.performance,
+                            company:model.data?.companyIntelligence?.companies.first(where:{$0.ticker==signal.ticker}),
+                            openPerformance:{chartRequest=ChartRequest(symbol:signal.ticker,session:signal.session,reason:signal.cause,recalculated:signal.recalculated,
+                            showPerformance:true,strategy:signal.kind=="HARMONIC_BUY_CANDIDATE" ? "Harmonics":nil)}){chartRequest=ChartRequest(symbol:signal.ticker,
+                            session:signal.session,reason:signal.cause,recalculated:signal.recalculated,strategy:signal.kind=="HARMONIC_BUY_CANDIDATE" ? "Harmonics":nil)}
                     }
                     if displayed.isEmpty {
-                        VStack(spacing:16){Image(systemName:"tray").font(.system(size:30));Text(model.data==nil ? "기록을 불러오는 중입니다":"이 조건에 해당하는 신호가 없습니다").font(.system(size:14));Text("새 신호는 앱 실행 여부와 관계없이 자동으로 보관됩니다.").font(.system(size:11))}.foregroundStyle(Desk.muted).frame(maxWidth:.infinity).padding(.vertical,100)
+                        VStack(spacing:16){Image(systemName:"tray").font(.system(size:30))
+                        Text(model.data==nil ? "기록을 불러오는 중입니다":"이 조건에 해당하는 신호가 없습니다").font(.system(size:14))
+                        Text("새 신호는 앱 실행 여부와 관계없이 자동으로 보관됩니다.").font(.system(size:11))}.foregroundStyle(Desk.muted).frame(maxWidth:.infinity).padding(.vertical,100)
                     }
                 }.padding(.horizontal,24).padding(.bottom,28)
             }
@@ -444,7 +476,7 @@ struct DeskView: View {
     var watchlist:some View {
         VStack(alignment:.leading,spacing:12) {
             HStack {
-                VStack(alignment:.leading,spacing:7){Text("III  /  PORTFOLIO").font(.system(size:10,design:.monospaced)).tracking(1.3).opacity(0.65);Text("감시 문서  \(active.count)").font(.system(size:19,weight:.medium,design:.serif))}
+                VStack(alignment:.leading,spacing:7){Text("III  /  PORTFOLIO").font(.system(size:11,design:.monospaced)).tracking(1.3).opacity(0.65);Text("감시 문서  \(active.count)").font(.system(size:19,weight:.medium,design:.serif))}
                 Spacer()
                 Button {deskPage=3} label:{Image(systemName:"plus").font(.system(size:16)).frame(width:29,height:29).overlay(Circle().stroke(Desk.parchment.opacity(0.5),lineWidth:1))}.buttonStyle(.plain).help("감시 목록 · 일괄 등록 · 분석 관리")
             }.foregroundStyle(Desk.parchment).padding(.horizontal,14).padding(.top,14)
@@ -454,13 +486,25 @@ struct DeskView: View {
                     if let company=model.data?.companyIntelligence?.companies.first(where:{$0.ticker==stock.symbol}) {CompanyQuickInfo(company:company).padding(.horizontal,16)}
                 }
             }}.padding(.vertical,8)}
-            Button {showArchive=true} label:{HStack{Image(systemName:"archivebox");Text("보관 서랍");Spacer();Text("\(archive.count)")}.font(.system(size:12)).padding(16).background(LinearGradient(colors:[Color(hex:0x65503B),Color(hex:0x3F3025)],startPoint:.top,endPoint:.bottom)).overlay(RoundedRectangle(cornerRadius:3).stroke(Color(hex:0x99805B),lineWidth:1)).shadow(color:.black.opacity(0.25),radius:3,y:3)}.buttonStyle(.plain).foregroundStyle(Desk.parchment).padding(.horizontal,12)
-            Text("문서를 펼치면 차트와 감시 설정을\n확인할 수 있습니다.").font(.system(size:10)).lineSpacing(4).foregroundStyle(Desk.parchment.opacity(0.65)).padding(.horizontal,14).padding(.bottom,12)
+            Button {showArchive=true} label:{HStack{Image(systemName:"archivebox")
+            Text("보관 서랍")
+            Spacer()
+            Text("\(archive.count)")}
+                .font(.system(size:12))
+                .padding(16)
+                .background(LinearGradient(colors:[Color(hex:0x65503B),Color(hex:0x3F3025)],startPoint:.top,endPoint:.bottom))
+                .overlay(RoundedRectangle(cornerRadius:3)
+                .stroke(Color(hex:0x99805B),lineWidth:1))
+                .shadow(color:.black.opacity(0.25),radius:3,y:3)}
+                .buttonStyle(.plain)
+                .foregroundStyle(Desk.parchment)
+                .padding(.horizontal,12)
+            Text("문서를 펼치면 차트와 감시 설정을\n확인할 수 있습니다.").font(.system(size:11)).lineSpacing(4).foregroundStyle(Desk.parchment.opacity(0.65)).padding(.horizontal,14).padding(.bottom,12)
         }
     }
     var footer:some View {
         HStack {
-            Text("PULSE  /  개인 시장 관측실").font(.system(size:10,design:.monospaced)).tracking(1)
+            Text("PULSE  /  개인 시장 관측실").font(.system(size:11,design:.monospaced)).tracking(1)
             Spacer()
             Text(model.data?.notificationsEnabled==false ? "알림 발송 중지 · 검사와 기록은 유지":"제어판을 닫아도 자동 검사와 알림은 유지됩니다").font(.system(size:11))
             Spacer()
@@ -480,13 +524,23 @@ struct DeskView: View {
             ScrollView {
                 VStack(spacing:12) {
                     ForEach(archive) {stock in
-                        HStack{VStack(alignment:.leading,spacing:6){Text(stock.symbol).font(.system(size:16,weight:.bold,design:.monospaced));Text("제외: "+localTime(stock.removedAt)).font(.system(size:11)).foregroundStyle(Desk.muted)};Spacer();Button("과거 신호 보기"){selectedTicker=stock.symbol;selectedDate=nil;evidenceScope="all";showArchive=false};Button("검증 후 복원"){model.command(["add",stock.symbol])}.disabled(model.busy)}.padding(16).background(Desk.sheet)
+                        HStack{VStack(alignment:.leading,spacing:6){Text(stock.symbol).font(.system(size:16,weight:.bold,design:.monospaced))
+                        Text("제외: "+localTime(stock.removedAt)).font(.system(size:11)).foregroundStyle(Desk.muted)}
+                        Spacer()
+                        Button("과거 신호 보기"){selectedTicker=stock.symbol
+                        selectedDate=nil
+                        evidenceScope="all"
+                        showArchive=false}
+                        Button("검증 후 복원"){model.command(["add",stock.symbol])}.disabled(model.busy)}.padding(16).background(Desk.sheet)
                     }
                     if archive.isEmpty {Text("제외된 종목이 없습니다.").foregroundStyle(Desk.muted).padding(40)}
                     Rectangle().fill(Desk.line).frame(height:1).padding(.top,12)
                     Text("최근 목록 변경").font(.system(size:12,weight:.bold)).frame(maxWidth:.infinity,alignment:.leading)
                     ForEach((model.data?.history ?? []).prefix(30)) {item in
-                        HStack{Text(item.symbol).font(.system(size:11,weight:.bold,design:.monospaced));Text(["added":"추가","removed":"감시 제외","restored":"복원","imported":"기존 목록 가져옴"][item.action] ?? item.action).font(.system(size:11));Spacer();Text(localTime(item.occurred_utc)).font(.system(size:11)).foregroundStyle(Desk.muted)}
+                        HStack{Text(item.symbol).font(.system(size:11,weight:.bold,design:.monospaced))
+                        Text(["added":"추가","removed":"감시 제외","restored":"복원","imported":"기존 목록 가져옴"][item.action] ?? item.action).font(.system(size:11))
+                        Spacer()
+                        Text(localTime(item.occurred_utc)).font(.system(size:11)).foregroundStyle(Desk.muted)}
                     }
                 }
             }
@@ -518,10 +572,10 @@ struct PriceLevelStrip:View {
                 VStack(alignment:.leading,spacing:4) {
                     Text("가격 수준 · "+value.title).font(.system(size:12,weight:.semibold)).foregroundStyle(value.tint)
                     Text(value.message).font(.system(size:11)).foregroundStyle(Desk.ink).fixedSize(horizontal:false,vertical:true)
-                    Text("현재 가격 참고 · "+(value.asof.isEmpty ? "기준일 미확인":value.asof)).font(.system(size:10)).foregroundStyle(Desk.muted)
+                    Text("현재 가격 참고 · "+(value.asof.isEmpty ? "기준일 미확인":value.asof)).font(.system(size:11)).foregroundStyle(Desk.muted)
                 }
                 Spacer(minLength:4)
-                Image(systemName:"chevron.right").font(.system(size:10)).foregroundStyle(Desk.muted)
+                Image(systemName:"chevron.right").font(.system(size:11)).foregroundStyle(Desk.muted)
             }.padding(10).frame(maxWidth:.infinity,alignment:.leading).background(value.tint.opacity(0.06))
         }.buttonStyle(.plain).help("비교 기준과 수치·출처 보기")
         .popover(isPresented:$expanded) {

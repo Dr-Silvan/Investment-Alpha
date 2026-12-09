@@ -23,7 +23,18 @@ private struct DecisionStrategy:Decodable {let strategy_id:String;let name:Strin
 private struct DecisionPrimary:Decodable {let price:Double?;let source:String;let as_of:String?;let role:String;let validity:String}
 
 private struct DecisionSwing:Decodable {let kind:String;let label:String?;let price:Double;let pivot_session:String;let confirmed_session:String?;let intrabar_order_unknown:Bool}
-private struct DecisionStage:Decodable {let lifecycle:String;let stage:Int;let peak_stage:Int;let stage_dwell_sessions:Int;let assessment:String;let contact_session:String?;let current_conditions:[String:DecisionCondition];let invalidation_price:Double?;let frozen_source:DecisionStrategy?;let history_status:String?;let evidence:[String:DecisionStageEvidence];let transitions:[DecisionTransition]}
+private struct DecisionStage:Decodable {let lifecycle:String
+let stage:Int
+let peak_stage:Int
+let stage_dwell_sessions:Int
+let assessment:String
+let contact_session:String?
+let current_conditions:[String:DecisionCondition]
+let invalidation_price:Double?
+let frozen_source:DecisionStrategy?
+let history_status:String?
+let evidence:[String:DecisionStageEvidence]
+let transitions:[DecisionTransition]}
 private struct DecisionStageEvidence:Decodable {let session:String;let reason:String}
 private struct DecisionTransition:Decodable {let session:String;let reason:String}
 private struct DecisionCondition:Decodable {let status:String;let reason:String}
@@ -66,7 +77,8 @@ struct DecisionWorkspace:View {
                         HStack(alignment:.firstTextBaseline) {
                             Text(x.ticker).font(.system(size:34,weight:.bold))
                             Text(location(x.stage.lifecycle)).font(.headline).padding(8).background(Desk.yellow.opacity(0.12)).cornerRadius(8)
-                            StageInformationButtons(symbol:x.ticker,session:x.session,strategy:x.source_strategy.strategy_id,stage:x.stage.stage,configHash:x.config_hash,ruleset:x.performance_ruleset,company:companies.first{$0.ticker==x.ticker}).id(x.source_strategy.strategy_id+"|"+x.session+"|"+String(x.stage.stage))
+                            StageInformationButtons(symbol:x.ticker,session:x.session,strategy:x.source_strategy.strategy_id,stage:x.stage.stage,configHash:x.config_hash,ruleset:x.performance_ruleset,company:companies.first{$0.ticker==x.ticker})
+                                .id(x.source_strategy.strategy_id+"|"+x.session+"|"+String(x.stage.stage))
                             Spacer();Text(x.session+" 마감").foregroundStyle(Desk.muted)
                         }
                         if stale(x) || (x.freshness_note?.contains("읽기 보류") ?? false) {
@@ -127,13 +139,17 @@ struct DecisionWorkspace:View {
                         VStack(alignment:.leading,spacing:18) {
                             Text("가상 매매 계획").font(.title3).bold()
                             if x.plan.status=="valid",!stale(x),x.stage.lifecycle=="Active" || x.stage.lifecycle=="Touched" {
-                                HStack {metric("가정 진입", "$"+number(x.plan.entry));metric("손절 후보","$"+number(x.plan.stop)).help(x.plan.stop_basis.map{"손절 근거 · \($0.source) $\(number($0.price)) − ATR14 완충폭"}.joined(separator:"\n"));metric("저항 목표","$"+number(x.plan.target)).help(x.plan.target_basis.map{"목표 근거 · \($0.source) $\(number($0.price)) · \($0.as_of)"} ?? "")}
+                                HStack {metric("가정 진입", "$"+number(x.plan.entry))
+                                metric("손절 후보","$"+number(x.plan.stop)).help(x.plan.stop_basis.map{"손절 근거 · \($0.source) $\(number($0.price)) − ATR14 완충폭"}.joined(separator:"\n"))
+                                metric("저항 목표","$"+number(x.plan.target)).help(x.plan.target_basis.map{"목표 근거 · \($0.source) $\(number($0.price)) · \($0.as_of)"} ?? "")}
                                 if let entry=x.plan.entry,let stop=x.plan.stop,let target=x.plan.target {
                                     HStack {Text("손실 \(number((stop-entry)/entry*100))%").foregroundStyle(Desk.red);Spacer();Text("수익 +\(number((target-entry)/entry*100))%").foregroundStyle(Desk.green)}
                                     GeometryReader {g in HStack(spacing:0) {Rectangle().fill(Desk.red).frame(width:g.size.width*(entry-stop)/(target-stop));Rectangle().fill(Desk.green)}}.frame(height:12).cornerRadius(6)
                                 }
                                 HStack {Text("손익비 1 : "+number(x.plan.rr));Spacer();Text("최대 진입가 $"+number(x.plan.max_entry))}
-                                Label(x.plan.entry_quality=="rr_satisfied" ? "손익비 조건 충족":"손익비 부족 · 추격 진입 주의",systemImage:x.plan.entry_quality=="rr_satisfied" ? "checkmark.circle.fill":"exclamationmark.triangle.fill").font(.headline).foregroundStyle(x.plan.entry_quality=="rr_satisfied" ? Desk.green:Desk.yellow)
+                                Label(x.plan.entry_quality=="rr_satisfied" ? "손익비 조건 충족":"손익비 부족 · 추격 진입 주의",systemImage:x.plan.entry_quality=="rr_satisfied" ? "checkmark.circle.fill":"exclamationmark.triangle.fill")
+                                    .font(.headline)
+                                    .foregroundStyle(x.plan.entry_quality=="rr_satisfied" ? Desk.green:Desk.yellow)
                             } else {
                                 Text("계획 산정 보류").font(.title2).foregroundStyle(Desk.yellow)
                                 Text(stale(x) ? "최신 거래일 자료를 갱신한 뒤 다시 판단합니다.":x.stage.stage==0 ? "활성 관찰 회차가 없습니다. 새로운 관찰 조건을 먼저 확인합니다.":"기존 가격대와 확정 구조로 유효한 진입·손절·목표 조합을 구성하지 못했습니다.")
@@ -202,7 +218,9 @@ struct DecisionWorkspace:View {
         ["BUY_CANDIDATE":"매수 후보","SUSPICION_STARTED":"의심 신호","SUSPICION_CONTINUES":"관찰 지속","INACTIVE":"감지 조건 미충족","NOT_READY":"회복 조건 미충족","ARMED":"접촉 대기","NONE":"새 신호 없음"][s] ?? s
     }
     private func sourceReason(_ s:DecisionStrategy)->String {
-        ["SUSPICION_STARTED":"기존 전략의 관찰 조건 충족","MACD_CROSS_UP":"MACD가 신호선 위로 교차","RSI_RECOVER30":"RSI가 30 위로 회복","STOCH_RECOVER20":"Stochastic 과매도 구간 회복","TOP_TOUCH":"Discount 경계에 장중 접촉","GAP_BELOW_TOP":"Discount 경계 아래 가격 형성","GAP_BELOW_BOX":"Discount 영역 아래 가격 형성","NEAR_ABOVE":"Discount 근접 조건 충족","FAR":"Discount 근접 범위 밖","NEAR":"Discount 근접 관찰 지속","BELOW_OR_TOUCH":"Discount 접촉 또는 하회"][s.reason] ?? s.reason
+        ["SUSPICION_STARTED":"기존 전략의 관찰 조건 충족","MACD_CROSS_UP":"MACD가 신호선 위로 교차","RSI_RECOVER30":"RSI가 30 위로 회복",
+            "STOCH_RECOVER20":"Stochastic 과매도 구간 회복","TOP_TOUCH":"Discount 경계에 장중 접촉","GAP_BELOW_TOP":"Discount 경계 아래 가격 형성",
+            "GAP_BELOW_BOX":"Discount 영역 아래 가격 형성","NEAR_ABOVE":"Discount 근접 조건 충족","FAR":"Discount 근접 범위 밖","NEAR":"Discount 근접 관찰 지속","BELOW_OR_TOUCH":"Discount 접촉 또는 하회"][s.reason] ?? s.reason
     }
 
     private func gaugeVotes(_ x:DecisionItem)->[GaugeVote] {

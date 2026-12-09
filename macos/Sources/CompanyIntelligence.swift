@@ -23,9 +23,13 @@ struct CompanyQuickInfo:View {
     let company:CompanyItem
     @State private var expanded=false
     var body:some View {
-        Button {expanded.toggle()} label:{Label(company.imminent ? "실적 발표 임박" : company.needs_review ? "기업 정보 · 갱신 필요":"기업 정보",systemImage:company.imminent ? "calendar.badge.exclamationmark":"info.circle").font(.system(size:10)).foregroundStyle(company.imminent ? Desk.red:Desk.parchment)}
+        Button {expanded.toggle()} label:{Label(company.imminent ? "실적 발표 임박" : company.needs_review ? "기업 정보 · 갱신 필요":"기업 정보",systemImage:company.imminent ? "calendar.badge.exclamationmark":"info.circle").font(.system(size:11)).foregroundStyle(company.imminent ? Desk.red:Desk.parchment)}
         .buttonStyle(.plain).help(company.profile.business_summary+"\n"+company.badges.joined(separator:" · "))
-        .popover(isPresented:$expanded){VStack(alignment:.leading,spacing:10){Text(company.ticker+" · "+company.profile.company_name).font(.headline);Text(company.profile.business_summary);Text(company.profile.investment_thesis ?? "기업 설명 등록 필요");Text(company.badges.joined(separator:"\n")).foregroundStyle(Desk.yellow);Text("상세 내용과 메모는 IV · 기업 정보에서 확인하세요.").font(.caption)}.padding(20).frame(width:350).background(Desk.sheet).foregroundStyle(Desk.ink)}
+        .popover(isPresented:$expanded){VStack(alignment:.leading,spacing:10){Text(company.ticker+" · "+company.profile.company_name).font(.headline)
+        Text(company.profile.business_summary)
+        Text(company.profile.investment_thesis ?? "기업 설명 등록 필요")
+        Text(company.badges.joined(separator:"\n")).foregroundStyle(Desk.yellow)
+        Text("상세 내용과 메모는 IV · 기업 정보에서 확인하세요.").font(.caption)}.padding(20).frame(width:350).background(Desk.sheet).foregroundStyle(Desk.ink)}
     }
 }
 
@@ -55,13 +59,27 @@ struct CompanyWorkspace:View {
             HStack{Text("기업 정보 · 스크리닝 관리").font(.title2.bold());Spacer();Button("새 스크리닝 목록으로 교체"){screeningDigest="";listText=rows.filter{$0.active}.map{$0.ticker}.joined(separator:", ");showScreening=true};Button("기업 JSON 불러오기"){pickImport()};Button("검토 요청 내보내기"){export()}}
             HStack{Text(overview?.summary ?? "기업 정보를 읽는 중…").font(.headline);Spacer();Button(analyzing ? "분석 진행 중" : "현재 목록 분석 / 이어서"){model.command(["screening-analyze"])}.disabled(analyzing);Button("실적 일정 확인"){model.command(["company-calendar"])} }
             Text("기업 검토 필요 \(overview?.review_count ?? 0)종목 · 실적 일정 미확인 \(overview?.unknown_calendar ?? 0)종목").font(.caption)
-            if let w=overview?.workflow,let message=w.message {VStack(alignment:.leading,spacing:5){Text(message).font(.headline);ProgressView(value:w.progress ?? 0);Text("단계별 진행률 · 현재 신호 → 과거 성과 → 실적 일정 · 중단 시 완료 단계와 수집 자료를 재사용합니다.").font(.caption);if let results=w.results {DisclosureGroup("완료 내역"){ForEach(results.keys.sorted(),id:\.self){key in Text(results[key] ?? "").font(.caption)}}}}.padding(12).background(Desk.paper)}
+            if let w=overview?.workflow,let message=w.message {VStack(alignment:.leading,spacing:5){Text(message).font(.headline)
+            ProgressView(value:w.progress ?? 0)
+            Text("단계별 진행률 · 현재 신호 → 과거 성과 → 실적 일정 · 중단 시 완료 단계와 수집 자료를 재사용합니다.").font(.caption)
+            if let results=w.results {DisclosureGroup("완료 내역"){ForEach(results.keys.sorted(),id:\.self){key in Text(results[key] ?? "").font(.caption)}}}}.padding(12).background(Desk.paper)}
             Text(overview?.policy ?? "").font(.caption).foregroundStyle(Desk.muted)
             if !importDigest.isEmpty {HStack{Text("불러오기 미리보기를 확인한 뒤 반영하세요.");Button("기업 정보 반영"){model.command(["company-import",json(["path":importPath,"digest":importDigest])]){importDigest=""}};Button("취소"){importDigest=""}}}
             if model.busy {ProgressView("작업 중 · 완료까지 앱을 열어두세요.").controlSize(.small)}
             if !model.notice.isEmpty || !model.error.isEmpty {ScrollView{Text(model.error.isEmpty ? model.notice:model.error).font(.caption).textSelection(.enabled).frame(maxWidth:.infinity,alignment:.leading)}.frame(maxHeight:90).padding(10).background(Desk.paper)}
             HStack(alignment:.top,spacing:16){
-                VStack(alignment:.leading){Toggle("보관 기업도 표시",isOn:$showArchived);ScrollView{LazyVStack(alignment:.leading,spacing:7){ForEach(rows){c in Button{selection=c.ticker;note=c.note} label:{VStack(alignment:.leading,spacing:4){Text(c.ticker+" · "+c.membership).font(.headline);Text(c.profile.company_name).font(.caption);Text(c.imminent ? "실적 발표 임박":c.needs_review ? "데이터 갱신 필요":"기업 검토 반영됨").font(.caption).foregroundStyle(c.imminent ? Desk.red:Desk.muted)}.padding(10).frame(maxWidth:.infinity,alignment:.leading).background(selection==c.ticker ? Desk.paper:Desk.sheet)}.buttonStyle(.plain)}}}}.frame(width:220)
+                VStack(alignment:.leading){Toggle("보관 기업도 표시",isOn:$showArchived)
+                ScrollView{LazyVStack(alignment:.leading,spacing:7){ForEach(rows){c in Button{selection=c.ticker
+                note=c.note} label:{VStack(alignment:.leading,spacing:4){Text(c.ticker+" · "+c.membership).font(.headline)
+                Text(c.profile.company_name).font(.caption)
+                Text(c.imminent ? "실적 발표 임박":c.needs_review ? "데이터 갱신 필요":"기업 검토 반영됨")
+                    .font(.caption)
+                    .foregroundStyle(c.imminent ? Desk.red:Desk.muted)}
+                    .padding(10)
+                    .frame(maxWidth:.infinity,alignment:.leading)
+                    .background(selection==c.ticker ? Desk.paper:Desk.sheet)}
+                    .buttonStyle(.plain)}}}}
+                    .frame(width:220)
                 ScrollView{if let c=selected {detail(c)} else {Text("기업을 선택하면 사업 구조, 위험 요인과 검토 이력을 확인할 수 있습니다.").padding(40)}}.frame(maxWidth:.infinity)
             }
         }.padding(22).background(Desk.sheet).foregroundStyle(Desk.ink).padding(.horizontal,22).padding(.bottom,18)
@@ -89,13 +107,29 @@ struct CompanyWorkspace:View {
             DisclosureGroup("자료 출처"){ForEach(Array((c.profile.sources ?? []).enumerated()),id:\.offset){_,source in if let raw=source.url,let url=URL(string:raw),["https","http"].contains(url.scheme ?? ""){Link(source.title,destination:url)}else{Text(source.title)}}}
             Text("내 메모").font(.headline);TextEditor(text:$note).frame(height:95).border(Desk.line);Button("메모 저장"){model.command(["company-note",json(["ticker":c.ticker,"note":note])])}
             DisclosureGroup("편입·제외·재편입 이력"){ForEach(Array(c.history.enumerated()),id:\.offset){_,h in Text(h.occurred_utc.prefix(10)+" · "+(["added":"신규 편입","imported":"기존 목록에서 확인","removed":"감시 제외 · 사유 미확인","restored":"재편입"][h.action] ?? h.action)).font(.caption)}}
-            DisclosureGroup("기업 검토 이전 버전"){ForEach(Array(c.versions.enumerated()),id:\.offset){_,v in VStack(alignment:.leading){Text(v.imported_at.prefix(10)+" · "+(v.profile.reviewed_on ?? "검토일 미등록")).font(.caption.bold());Text(v.profile.change_summary ?? v.profile.investment_thesis ?? v.profile.business_summary).font(.caption)}}}
+            DisclosureGroup("기업 검토 이전 버전"){ForEach(Array(c.versions.enumerated()),id:\.offset){_,v in VStack(alignment:.leading){Text(v.imported_at.prefix(10)+" · "+(v.profile.reviewed_on ?? "검토일 미등록")).font(.caption.bold())
+            Text(v.profile.change_summary ?? v.profile.investment_thesis ?? v.profile.business_summary).font(.caption)}}}
             DisclosureGroup("스크리닝 회차 기록"){ForEach(overview?.rounds ?? []){r in Text(r.screened_on+" · "+r.criteria+"\n"+r.changes).font(.caption)}}
         }.frame(maxWidth:.infinity,alignment:.leading).padding(12).textSelection(.enabled)
     }
     @ViewBuilder func section(_ title:String,_ text:String?)->some View{if let text=text,!text.isEmpty{VStack(alignment:.leading,spacing:6){Text(title).font(.headline);Text(text).font(.body).lineSpacing(4)}}}
     var screeningSheet:some View {
-        VStack(alignment:.leading,spacing:14){Text("새 스크리닝 목록으로 교체").font(.title2.bold());Text("기존 목록을 먼저 삭제하지 마세요. 유지·신규·재편입·제외를 비교한 뒤 반영합니다.");HStack{TextField("스크리너 명칭",text:$criteria);DatePicker("선별일",selection:$screenedOn,displayedComponents:.date)};HStack{Button("기업 JSON 함께 선택 (선택 사항)"){pickImport()};Text(importDigest.isEmpty ? "기존 기업 정보 유지" : "기업 JSON 선택됨").font(.caption)};TextEditor(text:$listText).font(.system(.body,design:.monospaced)).frame(height:120).border(Desk.line);Text("티커를 쉼표·공백·줄바꿈으로 구분하세요. 새 종목의 가격 자료 검증에 실패하면 목록 전체를 유지합니다.").font(.caption);ScrollView{Text(model.error.isEmpty ? model.notice:model.error).textSelection(.enabled).frame(maxWidth:.infinity,alignment:.leading)}.frame(height:150);if model.busy{ProgressView("가격 자료 검증 중…")};HStack{Button("닫기"){showScreening=false};Spacer();Button("변경 내용 미리보기"){model.command(["screening-preview",json(screeningArgs)]){screeningDigest=model.resultDigest}};Button("목록 적용 및 분석"){model.command(["screening-apply",json(screeningArgs)]){screeningDigest="";importDigest="";showScreening=false}}.disabled(screeningDigest.isEmpty || analyzing)}}.padding(25).frame(width:690).disabled(model.busy).background(Desk.sheet)
+        VStack(alignment:.leading,spacing:14){Text("새 스크리닝 목록으로 교체").font(.title2.bold())
+        Text("기존 목록을 먼저 삭제하지 마세요. 유지·신규·재편입·제외를 비교한 뒤 반영합니다.")
+        HStack{TextField("스크리너 명칭",text:$criteria)
+        DatePicker("선별일",selection:$screenedOn,displayedComponents:.date)}
+        HStack{Button("기업 JSON 함께 선택 (선택 사항)"){pickImport()}
+        Text(importDigest.isEmpty ? "기존 기업 정보 유지" : "기업 JSON 선택됨").font(.caption)}
+        TextEditor(text:$listText).font(.system(.body,design:.monospaced)).frame(height:120).border(Desk.line)
+        Text("티커를 쉼표·공백·줄바꿈으로 구분하세요. 새 종목의 가격 자료 검증에 실패하면 목록 전체를 유지합니다.").font(.caption)
+        ScrollView{Text(model.error.isEmpty ? model.notice:model.error).textSelection(.enabled).frame(maxWidth:.infinity,alignment:.leading)}.frame(height:150)
+        if model.busy{ProgressView("가격 자료 검증 중…")}
+        HStack{Button("닫기"){showScreening=false}
+        Spacer()
+        Button("변경 내용 미리보기"){model.command(["screening-preview",json(screeningArgs)]){screeningDigest=model.resultDigest}}
+        Button("목록 적용 및 분석"){model.command(["screening-apply",json(screeningArgs)]){screeningDigest=""
+        importDigest=""
+        showScreening=false}}.disabled(screeningDigest.isEmpty || analyzing)}}.padding(25).frame(width:690).disabled(model.busy).background(Desk.sheet)
         .onChange(of:listText){_,_ in screeningDigest=""}.onChange(of:criteria){_,_ in screeningDigest=""}.onChange(of:screenedOn){_,_ in screeningDigest=""}
     }
 }

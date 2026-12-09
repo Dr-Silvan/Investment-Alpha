@@ -66,7 +66,9 @@ struct ChartFolio:View {
     var body:some View {
         VStack(spacing:12) {
             HStack {
-                VStack(alignment:.leading,spacing:5){SmallLabel(text:"OBSERVATORY  /  MARKET ATLAS");HStack(alignment:.firstTextBaseline,spacing:14){Text(request.symbol).font(.system(size:28,weight:.semibold,design:.serif));Text(request.session.map{"신호 기록 \($0) · \(historical ? "당시 차트":"최신 차트")"} ?? "최근 저장된 거래일").font(.system(size:12)).foregroundStyle(Desk.muted)}}
+                VStack(alignment:.leading,spacing:5){SmallLabel(text:"OBSERVATORY  /  MARKET ATLAS")
+                HStack(alignment:.firstTextBaseline,spacing:14){Text(request.symbol).font(.system(size:28,weight:.semibold,design:.serif))
+                Text(request.session.map{"신호 기록 \($0) · \(historical ? "당시 차트":"최신 차트")"} ?? "최근 저장된 거래일").font(.system(size:12)).foregroundStyle(Desk.muted)}}
                 Spacer()
                 Button("접어 두기",systemImage:"xmark"){onClose()}.keyboardShortcut(.cancelAction)
             }
@@ -106,8 +108,14 @@ struct ChartFolio:View {
                     Button(historical ? "최신 차트 보기":"신호 당시 차트 보기") {historical.toggle()}.font(.system(size:11)).help("신호 발생 당시의 근거는 유지하며 차트 표시 시점만 바꿉니다.")
                 }
                 Spacer()
-                Button {fullZones.toggle()} label:{Label(fullZones ? "전체 Zone":"가격 중심",systemImage:fullZones ? "arrow.up.left.and.arrow.down.right":"scope").font(.system(size:11,weight:.medium)).padding(.horizontal,10).padding(.vertical,8).background(Desk.ink.opacity(0.06))}.buttonStyle(.plain).help("가격 중심은 캔들과 AVWAP에 맞춰 축을 잡습니다. 화면 밖 Zone은 하단 가격표에 남습니다.")
-                Text("ZONE").font(.system(size:10,design:.monospaced)).foregroundStyle(Desk.muted)
+                Button {fullZones.toggle()} label:{Label(fullZones ? "전체 Zone":"가격 중심",systemImage:fullZones ? "arrow.up.left.and.arrow.down.right":"scope")
+                    .font(.system(size:11,weight:.medium))
+                    .padding(.horizontal,10)
+                    .padding(.vertical,8)
+                    .background(Desk.ink.opacity(0.06))}
+                    .buttonStyle(.plain)
+                    .help("가격 중심은 캔들과 AVWAP에 맞춰 축을 잡습니다. 화면 밖 Zone은 하단 가격표에 남습니다.")
+                Text("ZONE").font(.system(size:11,design:.monospaced)).foregroundStyle(Desk.muted)
                 choices([50,200,0],selection:$layer,label:"Zone 기간")
             }
             if loading {VStack(spacing:15){ProgressView();Text("과거 자료를 펼치는 중…").font(.system(size:13))}.frame(maxWidth:.infinity,maxHeight:.infinity)}
@@ -115,22 +123,53 @@ struct ChartFolio:View {
                 let b=p.bars[min(hovered ?? (p.bars.count-1),p.bars.count-1)]
                 HStack(spacing:16){Text(b.date).bold();Text(String(format:"O %.2f   H %.2f   L %.2f   C %.2f",b.open,b.high,b.low,b.close));Spacer();Text(b.vwap.map{String(format:"AVWAP %.2f",$0)} ?? "AVWAP —").foregroundStyle(Desk.green)}.font(.system(size:11,design:.monospaced))
                 CandlePlot(bars:p.bars,layer:layer,fullZones:fullZones,hovered:$hovered).frame(height:340)
-                HStack(spacing:18){legend("상승: 빈 몸통 · 하락: 채움",Color(hex:0x345A72));legend("AVWAP 상승",Desk.green);legend("하락",Desk.red);legend("Discount",Color(hex:0x477E8C));legend("Premium",Desk.red);Text(fullZones ? "전체 Zone 축":"가격·AVWAP 중심 축").font(.system(size:10)).foregroundStyle(Desk.muted)}
+                HStack(spacing:18){legend("상승: 빈 몸통 · 하락: 채움",Color(hex:0x345A72));legend("AVWAP 상승",Desk.green);legend("하락",Desk.red);legend("Discount",Color(hex:0x477E8C));legend("Premium",Desk.red);Text(fullZones ? "전체 Zone 축":"가격·AVWAP 중심 축").font(.system(size:11)).foregroundStyle(Desk.muted)}
                 ForEach(b.zones.filter{layer==0 || $0.period==layer},id:\.period){z in
-                    Text(String(format:"%d일   Discount  $%.2f–%.2f     Premium  $%.2f–%.2f",z.period,z.discountBottom,z.discountTop,z.premiumBottom,z.premiumTop)+(z.proximityTop.map{String(format:"   현행 의심 ≤ $%.2f",$0)} ?? "")).font(.system(size:10,design:.monospaced)).foregroundStyle(Desk.muted)
+                    Text(String(format:"%d일   Discount  $%.2f–%.2f     Premium  $%.2f–%.2f",z.period,z.discountBottom,z.discountTop,z.premiumBottom,z.premiumTop)+(z.proximityTop.map{String(format:"   현행 의심 ≤ $%.2f",$0)} ?? "")).font(.system(size:11,design:.monospaced)).foregroundStyle(Desk.muted)
                 }
                 HStack(spacing:14){ForEach(p.deltas,id:\.period){d in
-                    VStack(alignment:.leading,spacing:5){SmallLabel(text:"\(d.period)일 추정 DELTA");Text(d.value.map{String(format:"%+.1f%%",$0)} ?? "계산 불가").font(.system(size:18,weight:.medium,design:.serif)).foregroundStyle((d.value ?? 0)>=0 ? Desk.green:Desk.red)}.padding(.horizontal,18).padding(.vertical,6).frame(maxWidth:.infinity,alignment:.leading).background(Desk.ink.opacity(0.04)).overlay(Rectangle().stroke(Desk.line,lineWidth:0.6))
+                    VStack(alignment:.leading,spacing:5){SmallLabel(text:"\(d.period)일 추정 DELTA")
+                    Text(d.value.map{String(format:"%+.1f%%",$0)} ?? "계산 불가")
+                        .font(.system(size:18,weight:.medium,design:.serif))
+                        .foregroundStyle((d.value ?? 0)>=0 ? Desk.green:Desk.red)}
+                        .padding(.horizontal,18)
+                        .padding(.vertical,6)
+                        .frame(maxWidth:.infinity,alignment:.leading)
+                        .background(Desk.ink.opacity(0.04))
+                        .overlay(Rectangle()
+                        .stroke(Desk.line,lineWidth:0.6))
                 }}
-                Text(p.note).font(.system(size:10)).foregroundStyle(Desk.muted)
-                HStack {Text("표시 \(p.bars.count)봉 / 계산 \(p.calculationBars.formatted())봉 · \(p.start)부터 · 자료 \(p.session)").font(.system(size:10,design:.monospaced)).foregroundStyle(Desk.muted);Spacer();if model.data?.stocks.contains(where:{$0.symbol==request.symbol && $0.active})==true {Button {remove=true} label:{Label("감시 해제 · 보관",systemImage:"archivebox").font(.system(size:12,weight:.semibold)).padding(9).foregroundStyle(Desk.red).overlay(RoundedRectangle(cornerRadius:2).stroke(Desk.red,lineWidth:1.5)).rotationEffect(.degrees(-2))}.buttonStyle(.plain).disabled(model.busy)}}
+                Text(p.note).font(.system(size:11)).foregroundStyle(Desk.muted)
+                HStack {Text("표시 \(p.bars.count)봉 / 계산 \(p.calculationBars.formatted())봉 · \(p.start)부터 · 자료 \(p.session)").font(.system(size:11,design:.monospaced)).foregroundStyle(Desk.muted)
+                Spacer()
+                if model.data?.stocks.contains(where:{$0.symbol==request.symbol && $0.active})==true {Button {remove=true} label:{Label("감시 해제 · 보관",systemImage:"archivebox")
+                    .font(.system(size:12,weight:.semibold))
+                    .padding(9)
+                    .foregroundStyle(Desk.red)
+                    .overlay(RoundedRectangle(cornerRadius:2)
+                    .stroke(Desk.red,lineWidth:1.5))
+                    .rotationEffect(.degrees(-2))}
+                    .buttonStyle(.plain)
+                    .disabled(model.busy)}}
             } else {VStack(spacing:16){Image(systemName:"doc.questionmark").font(.largeTitle);Text(error).multilineTextAlignment(.center);Button("다시 읽기"){Task{await load()}}}.frame(maxWidth:.infinity,maxHeight:.infinity)}
         }
     }
     func choices(_ values:[Int],selection:Binding<Int>,label:String)->some View {
-        HStack(spacing:2){ForEach(values,id:\.self){v in Button {selection.wrappedValue=v} label:{Text(v==0 ? "둘 다":"\(v)일").font(.system(size:12,weight:.medium)).padding(.horizontal,15).padding(.vertical,7).background(selection.wrappedValue==v ? Desk.green:Color.clear).foregroundStyle(selection.wrappedValue==v ? Desk.sheet:Desk.ink)}.buttonStyle(.plain).accessibilityLabel("\(label) \(v==0 ? "둘 다":String(v)+"일")").accessibilityAddTraits(selection.wrappedValue==v ? .isSelected:[])}}.padding(3).background(Desk.ink.opacity(0.06)).overlay(Rectangle().stroke(Desk.line,lineWidth:0.7))
+        HStack(spacing:2){ForEach(values,id:\.self){v in Button {selection.wrappedValue=v} label:{Text(v==0 ? "둘 다":"\(v)일")
+            .font(.system(size:12,weight:.medium))
+            .padding(.horizontal,15)
+            .padding(.vertical,7)
+            .background(selection.wrappedValue==v ? Desk.green:Color.clear)
+            .foregroundStyle(selection.wrappedValue==v ? Desk.sheet:Desk.ink)}
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(label) \(v==0 ? "둘 다":String(v)+"일")")
+            .accessibilityAddTraits(selection.wrappedValue==v ? .isSelected:[])}}
+            .padding(3)
+            .background(Desk.ink.opacity(0.06))
+            .overlay(Rectangle()
+            .stroke(Desk.line,lineWidth:0.7))
     }
-    func legend(_ text:String,_ color:Color)->some View {HStack(spacing:5){Circle().fill(color).frame(width:5,height:5);Text(text).font(.system(size:10)).foregroundStyle(Desk.muted)}}
+    func legend(_ text:String,_ color:Color)->some View {HStack(spacing:5){Circle().fill(color).frame(width:5,height:5);Text(text).font(.system(size:11)).foregroundStyle(Desk.muted)}}
     func load() async {
         if payload==nil {loading=true};error="";hovered=nil
         do {
@@ -164,7 +203,7 @@ struct ChartInk:View,Equatable {
                     let value=lo+(hi-lo)*Double(tick)/4
                     var line=Path();line.move(to:CGPoint(x:left,y:y(value)));line.addLine(to:CGPoint(x:size.width-right,y:y(value)))
                     ctx.stroke(line,with:.color(Desk.ink.opacity(0.12)),style:StrokeStyle(lineWidth:0.6,dash:[3,4]))
-                    ctx.draw(Text(String(format:"%.2f",value)).font(.system(size:10,design:.monospaced)).foregroundColor(Desk.muted),at:CGPoint(x:size.width-right+8,y:y(value)),anchor:.leading)
+                    ctx.draw(Text(String(format:"%.2f",value)).font(.system(size:11,design:.monospaced)).foregroundColor(Desk.muted),at:CGPoint(x:size.width-right+8,y:y(value)),anchor:.leading)
                 }
                 // Clip out-of-range prices instead of letting remote zones flatten the axis.
                 var priceCtx=ctx
@@ -187,7 +226,7 @@ struct ChartInk:View,Equatable {
                         priceCtx.stroke(edge,with:.color(color.opacity(0.7)),style:StrokeStyle(lineWidth:period==50 ? 1:0.8,dash:period==50 ? []:[4,3]))
                         if let z=bars.last?.zones.first(where:{$0.period==period}) {
                             let v=discount ? z.discountTop:z.premiumTop
-                            if v>=lo && v<=hi {ctx.draw(Text("\(period) \(discount ? "DISCOUNT":"PREMIUM")").font(.system(size:9,weight:.semibold,design:.monospaced)).foregroundColor(color),at:CGPoint(x:left+6,y:y(v)-7),anchor:.leading)}
+                            if v>=lo && v<=hi {ctx.draw(Text("\(period) \(discount ? "DISCOUNT":"PREMIUM")").font(.system(size:10,weight:.semibold,design:.monospaced)).foregroundColor(color),at:CGPoint(x:left+6,y:y(v)-7),anchor:.leading)}
                         }
                     }
                 }
@@ -208,7 +247,7 @@ struct ChartInk:View,Equatable {
                     let vh=CGFloat(b.volume/volumeMax)*42
                     ctx.fill(Path(CGRect(x:x(i)-step*0.28,y:size.height-30-vh,width:step*0.56,height:vh)),with:.color((b.close>=b.open ? Desk.green:Desk.red).opacity(0.45)))
                     if i%max(1,bars.count/6)==0 || i==bars.count-1 {
-                        ctx.draw(Text(String(b.date.suffix(5))).font(.system(size:9,design:.monospaced)).foregroundColor(Desk.muted),at:CGPoint(x:x(i),y:size.height-10))
+                        ctx.draw(Text(String(b.date.suffix(5))).font(.system(size:10,design:.monospaced)).foregroundColor(Desk.muted),at:CGPoint(x:x(i),y:size.height-10))
                     }
                 }
             }

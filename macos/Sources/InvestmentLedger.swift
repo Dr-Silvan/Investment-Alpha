@@ -53,7 +53,14 @@ struct LedgerWeb:NSViewRepresentable {
             let alert=NSAlert();alert.messageText="투자 장부";alert.informativeText=message;alert.runModal();completionHandler()
         }
         func webView(_ webView:WKWebView,runJavaScriptTextInputPanelWithPrompt prompt:String,defaultText:String?,initiatedByFrame frame:WKFrameInfo,completionHandler:@escaping(String?)->Void) {
-            let alert=NSAlert();alert.messageText=prompt;let input=NSTextField(string:defaultText ?? "");input.frame=NSRect(x:0,y:0,width:300,height:24);alert.accessoryView=input;alert.addButton(withTitle:"저장");alert.addButton(withTitle:"취소");completionHandler(alert.runModal() == .alertFirstButtonReturn ? input.stringValue:nil)
+            let alert=NSAlert()
+            alert.messageText=prompt
+            let input=NSTextField(string:defaultText ?? "")
+            input.frame=NSRect(x:0,y:0,width:300,height:24)
+            alert.accessoryView=input
+            alert.addButton(withTitle:"저장")
+            alert.addButton(withTitle:"취소")
+            completionHandler(alert.runModal() == .alertFirstButtonReturn ? input.stringValue:nil)
         }
     }
 }

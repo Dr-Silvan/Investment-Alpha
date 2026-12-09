@@ -75,7 +75,13 @@ struct PerformancePanel:View {
             if !selection.query.filters.isEmpty {
                 LazyVGrid(columns:[GridItem(.adaptive(minimum:190),alignment:.leading)],alignment:.leading,spacing:6) {
                     ForEach(selection.query.filters.keys.sorted(),id:\.self){key in
-                        Button {selection.removeFilter(key)} label:{Label(displayName(key)+" · "+(selection.query.filters[key] ?? "미확인"),systemImage:"xmark.circle.fill").font(.caption).padding(.horizontal,10).padding(.vertical,7).background(Desk.green.opacity(0.09),in:Capsule())}.buttonStyle(.plain).foregroundStyle(Desk.green)
+                        Button {selection.removeFilter(key)} label:{Label(displayName(key)+" · "+(selection.query.filters[key] ?? "미확인"),systemImage:"xmark.circle.fill")
+                            .font(.caption)
+                            .padding(.horizontal,10)
+                            .padding(.vertical,7)
+                            .background(Desk.green.opacity(0.09),in:Capsule())}
+                            .buttonStyle(.plain)
+                            .foregroundStyle(Desk.green)
                     }
                 }
                 HStack {Text("필터 적용 · 선택 조건 모두 일치").font(.caption2).foregroundStyle(Desk.muted);Spacer();Button("모두 해제"){selection.clearFilters()}.font(.caption)}
@@ -99,11 +105,21 @@ struct PerformancePanel:View {
                 Text(selection.contextDate).font(.caption.monospaced())
                 Toggle("필터 적용",isOn:Binding(get:{selection.contextTrend != "미확인" && selection.query.filters["시장 추세"]==selection.contextTrend},set:{enabled in selection.query.filters["시장 추세"]=enabled ? selection.contextTrend:nil})).toggleStyle(.checkbox).disabled(selection.contextTrend=="미확인")
                 indicatorPicker(0)
-                Button {if selection.indicatorKeys.count<selection.indicators.count {selection.indicatorKeys.append("")}} label:{Image(systemName:"plus.circle.fill").font(.title3)}.buttonStyle(.plain).help("보조지표 필터 추가").accessibilityLabel("보조지표 필터 추가").disabled(selection.indicatorKeys.contains("") || selection.indicatorKeys.count>=selection.indicators.count)
+                Button {if selection.indicatorKeys.count<selection.indicators.count {selection.indicatorKeys.append("")}} label:{Image(systemName:"plus.circle.fill")
+                    .font(.title3)}
+                    .buttonStyle(.plain)
+                    .help("보조지표 필터 추가")
+                    .accessibilityLabel("보조지표 필터 추가")
+                    .disabled(selection.indicatorKeys.contains("") || selection.indicatorKeys.count>=selection.indicators.count)
                 Spacer(minLength:0)
             }
             if selection.indicatorKeys.count>1 {
-                ForEach(1..<selection.indicatorKeys.count,id:\.self){i in HStack {indicatorPicker(i);Button {guard selection.indicatorKeys.indices.contains(i) else {return};let key=selection.indicatorKeys[i];selection.indicatorKeys.remove(at:i);selection.query.filters.removeValue(forKey:key)} label:{Image(systemName:"minus.circle")}.buttonStyle(.plain).accessibilityLabel("추가 지표 제거");Spacer()}}
+                ForEach(1..<selection.indicatorKeys.count,id:\.self){i in HStack {indicatorPicker(i)
+                Button {guard selection.indicatorKeys.indices.contains(i) else {return}
+                let key=selection.indicatorKeys[i]
+                selection.indicatorKeys.remove(at:i)
+                selection.query.filters.removeValue(forKey:key)} label:{Image(systemName:"minus.circle")}.buttonStyle(.plain).accessibilityLabel("추가 지표 제거")
+                Spacer()}}
             }
             Text("시장 체크는 해당 거래일 추세를, 지표 선택은 \(symbol)의 당시 상태를 적용합니다.").font(.caption2).foregroundStyle(Desk.muted)
         }.padding(12).background(Desk.ink.opacity(0.035),in:RoundedRectangle(cornerRadius:10))
@@ -152,7 +168,11 @@ struct PerformancePanel:View {
                 }.font(.caption).foregroundStyle(Desk.muted).padding(.vertical,8)
             }
             DisclosureGroup("포함된 거래 · \(filtered.count)건") {
-                LazyVStack(alignment:.leading,spacing:8) {ForEach(filtered){r in HStack {Text(r.ticker).bold().frame(width:65,alignment:.leading);Text(r.session);Spacer();Text(status(r.status));Text(pct(r.returnValue,signed:true)).frame(width:90,alignment:.trailing)}.font(.caption.monospaced()).padding(8).background(Desk.ink.opacity(0.03),in:RoundedRectangle(cornerRadius:5))}}
+                LazyVStack(alignment:.leading,spacing:8) {ForEach(filtered){r in HStack {Text(r.ticker).bold().frame(width:65,alignment:.leading)
+                Text(r.session)
+                Spacer()
+                Text(status(r.status))
+                Text(pct(r.returnValue,signed:true)).frame(width:90,alignment:.trailing)}.font(.caption.monospaced()).padding(8).background(Desk.ink.opacity(0.03),in:RoundedRectangle(cornerRadius:5))}}
             }
         }
     }
