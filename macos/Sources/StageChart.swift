@@ -174,7 +174,11 @@ struct SignalSummaryTable:View {
     /// Short Korean sector name ("Consumer & Retail — 소비재·유통" → "소비재·유통"), cut at the first comma.
     func sector(_ ticker:String)->String {
         guard let raw=companies.first(where:{$0.ticker==ticker})?.profile.sector,!raw.isEmpty else {return "섹터 미정"}
+        let short=["Electronics & Semiconductor Infrastructure":"반도체·전자","Financial Infrastructure & Services":"금융",
+                   "Software & Digital Platforms":"소프트웨어","Energy & Utilities":"에너지","Consumer & Retail":"소비재",
+                   "Industrial & Defense":"산업·방산","Transportation & Travel":"운송·여행","Materials & Commodity":"소재","Healthcare":"헬스케어"]
         let parts=raw.components(separatedBy:"—")
+        if let known=short[parts[0].trimmingCharacters(in:.whitespaces)] {return known}
         var name=(parts.count>1 ? parts[1]:parts[0]).trimmingCharacters(in:.whitespaces)
         if let cut=name.firstIndex(where:{",(/".contains($0)}) {name=String(name[..<cut]).trimmingCharacters(in:.whitespaces)}
         return name.count>12 ? String(name.prefix(11))+"…":name
@@ -185,6 +189,7 @@ struct SignalSummaryTable:View {
         let color=Self.sectorPalette[abs(name.unicodeScalars.reduce(0){$0&+Int($1.value)})%Self.sectorPalette.count]
         return Text(name).font(.system(size:12,weight:.semibold)).lineLimit(1).padding(.horizontal,8).padding(.vertical,3)
             .background(color.opacity(0.14),in:Capsule()).foregroundStyle(color)
+            .help(companies.first(where:{$0.ticker==ticker})?.profile.sector ?? "")
     }
     func copy() {
         let head=["종목","구분","섹터","전략","Stage","상태","목표까지","손절까지","손익비","성공률 S&P500","평균 S&P500","성공률 종목","평균 종목","보조지표"]
