@@ -198,6 +198,10 @@ struct SignalSummaryTable:View {
         let text=([head]+rows).map{$0.joined(separator:"\t")}.joined(separator:"\n")
         NSPasteboard.general.clearContents();NSPasteboard.general.setString(text,forType:.string)
     }
+    func section(_ title:String,_ color:Color)->some View {
+        Text(title).font(.system(size:14,weight:.bold)).foregroundStyle(color).padding(.horizontal,14).padding(.top,12).padding(.bottom,6)
+            .frame(maxWidth:.infinity,alignment:.leading).background(Desk.paper.opacity(0.7))
+    }
     func header(_ t:String,_ w:CGFloat)->some View {Text(t).font(.system(size:13,weight:.semibold)).frame(width:w,alignment:.leading)}
     func stagePips(_ stage:Int,_ active:Bool)->some View {
         HStack(spacing:3) {ForEach(0..<6,id:\.self) {i in
@@ -268,7 +272,13 @@ struct SignalSummaryTable:View {
                 header("성공률 (20거래일)",180);header("보조지표",120)
             }.padding(.horizontal,14)
             ScrollView {
-                LazyVStack(spacing:0) {ForEach(Array(events.enumerated()),id:\.element.id) {i,e in row(i,e)}}
+                LazyVStack(alignment:.leading,spacing:0) {
+                    let all=Array(events.enumerated())
+                    let live=all.filter{summary[$0.element.id]?.active==true}
+                    let rest=all.filter{summary[$0.element.id]?.active != true}
+                    if !live.isEmpty {section("Stage 진행 중 · \(live.count)",Desk.yellow);ForEach(live,id:\.element.id) {i,e in row(i,e)}}
+                    if !rest.isEmpty {section("관찰 종료 · 대기 · \(rest.count)",Desk.ink);ForEach(rest,id:\.element.id) {i,e in row(i,e)}}
+                }
             }.background(Desk.sheet).clipShape(RoundedRectangle(cornerRadius:10)).overlay(RoundedRectangle(cornerRadius:10).stroke(Desk.line))
             HStack(spacing:16) {
                 Label("NEW 오늘 새로 잡힌 신호",systemImage:"sparkle")
