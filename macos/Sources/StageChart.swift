@@ -14,7 +14,9 @@ struct StageBand:Decodable {
     var title:String {kind=="support" ? "지지 구간":kind=="target" ? "1차 목표 구간":"저항 구간"}
     var isPoint:Bool {high-low<1e-9}
 }
-struct StageChart:Decodable {let levels:[StageLevel];let zone:StageZone?;let bands:[StageBand]?;let scenario:StageScenario?;let entry_mark:StageEntryMark?}
+struct StageChart:Decodable {let levels:[StageLevel];let zone:StageZone?;let bands:[StageBand]?;let scenario:StageScenario?;let entry_mark:StageEntryMark?;let avwap:[StageAVWAPPoint]?}
+/// Swing · Dynamic AVWAP line; the line breaks where the anchor moves.
+struct StageAVWAPPoint:Decodable {let date:String;let value:Double;let anchor:String?}
 /// Holding episodes: where the (virtual) buy happened; the chart marks it and tracks the price from there.
 struct StageEntryMark:Decodable {let session:String;let price:Double}
 struct StageChartPoint {let date:String;let close:Double}
@@ -27,6 +29,7 @@ struct StageChartView:View {
     @State private var showSwing=true
     @State private var showScenario=true
     static let swingColor=Color(hex:0x5B76B5)
+    static let avwapColor=Color(hex:0x7A4F9A)
     static let resistColor=Color(hex:0xB4553A)
     static func bandColor(_ kind:String)->Color {kind=="support" ? Desk.green:kind=="target" ? Color(hex:0x3F7FA6):resistColor}
     func money(_ x:Double)->String {String(format:"$%.2f",x)}
@@ -39,6 +42,12 @@ struct StageChartView:View {
         }
     }
     var current:Double {points.last?.close ?? 0}
+    /// AVWAP values that fall on the drawn dates, with their x index.
+    var avwapPoints:[(Int,StageAVWAPPoint)] {
+        guard let line=chart?.avwap,!line.isEmpty else {return []}
+        let index=Dictionary(points.enumerated().map{($1.date,$0)},uniquingKeysWith:{a,_ in a})
+        return line.compactMap{p in index[p.date].map{($0,p)}}
+    }
     var scenario:StageScenario? {showScenario ? chart?.scenario:nil}
     /// Clusters to draw; falls back to the Stage 2 zone for older documents.
     var bands:[StageBand] {
@@ -48,7 +57,7 @@ struct StageChartView:View {
     }
     func visible(_ b:StageBand)->Bool {b.kind=="support" ? showSupport:showResistance}
     var range:(Double,Double)? {
-        var values=points.map(\.close)
+        var values=points.map(\.close)+avwapPoints.map(\.1.value)
         if let s=chart?.scenario {values+=[s.stop,s.target,s.pivot]}
         for b in bands where b.kind != "resistance" {values+=[b.low,b.high]}
         guard var lo=values.min(),var hi=values.max(),hi>lo else {return nil}
@@ -121,11 +130,22 @@ struct StageChartView:View {
             var path=Path()
             for (i,p) in points.enumerated() {let pt=CGPoint(x:x(i),y:y(p.close));if i==0 {path.move(to:pt)} else {path.addLine(to:pt)}}
             ctx.stroke(path,with:.color(Desk.ink),lineWidth:2.6)
+            // Dynamic AVWAP (Swing strategy): one segment per anchor.
+            let av=avwapPoints
+            if !av.isEmpty {
+                var line=Path();var started=false;var prevAnchor:String?=nil
+                for (i,p) in av {
+                    let pt=CGPoint(x:x(i),y:y(p.value))
+                    if !started || prevAnchor != p.anchor {line.move(to:pt)} else {line.addLine(to:pt)}
+                    started=true;prevAnchor=p.anchor
+                }
+                ctx.stroke(line,with:.color(Self.avwapColor),lineWidth:2.2)
+            }
             // Holding: highlight the path since the buy and mark the buy itself.
             let entryIndex=chart?.entry_mark.flatMap{m in points.firstIndex{$0.date==m.session}}
             if let e=entryIndex,let m=chart?.entry_mark {
-                var track=Path();track.move(to:CGPoint(x:x(e),y:y(m.price)))
-                for i in e..<points.count {track.addLine(to:CGPoint(x:x(i),y:y(points[i].close)))}
+                var track=Path();track.move(to:CGPoint(x:x(e),y:y(points[e].close)))
+                for i in e+1..<max(e+1,points.count) {track.addLine(to:CGPoint(x:x(i),y:y(points[i].close)))}
                 let up=current>=m.price
                 ctx.stroke(track,with:.color(up ? Desk.green:Desk.red),lineWidth:4.5)
             }
@@ -135,14 +155,20 @@ struct StageChartView:View {
                 for s in swings {
                     guard let i=index[s.date] else {continue}
                     let high=s.label.hasPrefix("H") && s.label != "HL" || s.label=="LH"
-                    let pt=CGPoint(x:x(i),y:y(s.price))
-                    ctx.fill(Path(ellipseIn:CGRect(x:pt.x-6,y:pt.y-6,width:12,height:12)),with:.color(Self.swingColor))
-                    ctx.draw(Text(s.label).font(.system(size:15,weight:.bold)).foregroundColor(Desk.ink),at:CGPoint(x:pt.x,y:pt.y+(high ? -10:10)),anchor:high ? .bottom:.top)
+                    // On the drawn close line, so the mark sits on the price it labels.
+                    let pt=CGPoint(x:x(i),y:y(points[i].close))
+                    ctx.fill(Path(ellipseIn:CGRect(x:pt.x-5,y:pt.y-5,width:10,height:10)),with:.color(Self.swingColor))
+                    let above=high ? pt.y-28>10:pt.y+28>size.height-26
+                    ctx.draw(Text(s.label).font(.system(size:13,weight:.bold)).foregroundColor(Self.swingColor),
+                             at:CGPoint(x:min(max(pt.x,14),split-14),y:pt.y+(above ? -8:8)),anchor:above ? .bottom:.top)
                 }
             }
             let now=CGPoint(x:split,y:y(current))
             // Right-hand tags: key prices and scenario outcomes, laid out together so they never overlap.
             var tags:[(Text,CGFloat,Color)]=[]
+            if let last=avwapPoints.last?.1,last.value>=lo,last.value<=hi {
+                tags.append((Text("AVWAP "+money(last.value)).font(.system(size:12,weight:.bold)).foregroundColor(Self.avwapColor),y(last.value),Self.avwapColor))
+            }
             for l in (chart?.levels ?? []).filter({$0.price>=lo && $0.price<=hi}) {
                 var line=Path();line.move(to:CGPoint(x:split,y:y(l.price)));line.addLine(to:CGPoint(x:right,y:y(l.price)))
                 ctx.stroke(line,with:.color(color(l.kind).opacity(0.7)),style:StrokeStyle(lineWidth:1.2,dash:[4,4]))
@@ -169,11 +195,10 @@ struct StageChartView:View {
                 tags.append((Text("↘ "+s.failure).font(.system(size:13,weight:.bold)).foregroundColor(Desk.red),min(size.height-30,down.last!.y),Desk.red))
             }
             if let e=entryIndex,let m=chart?.entry_mark {
-                let pt=CGPoint(x:x(e),y:y(m.price))
-                ctx.fill(Path(ellipseIn:CGRect(x:pt.x-8,y:pt.y-8,width:16,height:16)),with:.color(Desk.yellow))
+                let pt=CGPoint(x:x(e),y:y(points[e].close))
+                ctx.fill(Path(ellipseIn:CGRect(x:pt.x-7,y:pt.y-7,width:14,height:14)),with:.color(Desk.yellow))
                 Self.tag(ctx,Text("매수 "+money(m.price)).font(.system(size:12,weight:.bold)).foregroundColor(Desk.yellow),
                          CGPoint(x:pt.x,y:pt.y+14),UnitPoint(x:0.5,y:0),Desk.yellow)
-                ctx.stroke(Path(ellipseIn:CGRect(x:now.x-5,y:now.y-5,width:10,height:10)),with:.color(Desk.ink),lineWidth:2)
             } else {
                 ctx.fill(Path(ellipseIn:CGRect(x:now.x-7,y:now.y-7,width:14,height:14)),with:.color(Desk.yellow))
             }
@@ -189,7 +214,7 @@ struct StageChartView:View {
             }
             ctx.draw(Text(points.first?.date ?? "").font(.caption).foregroundColor(Desk.muted),at:CGPoint(x:left,y:size.height-2),anchor:.bottomLeading)
             ctx.draw(Text(session).font(.caption).foregroundColor(Desk.muted),at:CGPoint(x:split,y:size.height-2),anchor:.bottomTrailing)
-        }.accessibilityLabel("색칠된 띠는 여러 근거가 겹친 지지·목표·저항 구간, 실선은 실제 종가, 점선은 다음 단계로 가는 경우와 실패하는 경우의 예시입니다. 예측이 아닙니다.")
+        }.accessibilityLabel("색칠된 띠는 여러 근거가 겹친 지지·목표·저항 구간, 실선은 실제 종가, 보라색 선은 Dynamic AVWAP(Swing 전략), 점선은 다음 단계로 가는 경우와 실패하는 경우의 예시입니다. 예측이 아닙니다.")
     }
 }
 

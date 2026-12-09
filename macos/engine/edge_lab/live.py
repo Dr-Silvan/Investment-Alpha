@@ -207,6 +207,17 @@ def recent_divergences(data):
     return out
 
 
+def avwap_series(data, sessions=260):
+    """The Dynamic AVWAP line (engine.calculate) for the last `sessions` bars: date, value and
+    the anchor date, so the app can break the line where the anchor moves."""
+    from engine import calculate
+    out = []
+    for s in calculate(data.objs)[-sessions:]:
+        if s.vwap is not None:
+            out.append(dict(date=s.date, value=round(s.vwap, 4), anchor=s.anchor_date))
+    return out
+
+
 def stage_view(bars, market_path=None, with_stats=False):
     """bars: list of dicts (date/open/high/low/close/volume), oldest first.
 
@@ -261,7 +272,7 @@ def stage_view(bars, market_path=None, with_stats=False):
                 trend_levels=trend_levels,
                 grade=data.grade(last), score=score, families=families, sessions_since=since,
                 principles=PRINCIPLES, validation=VALIDATION, version=RULES['version'],
-                divergences=recent_divergences(data))
+                divergences=recent_divergences(data), avwap=avwap_series(data))
     if with_stats:
         from .stage_stats import finish, finish_gauge, ticker_cases, ticker_stats
         from .gauge import Gauge, keys_of
@@ -430,6 +441,8 @@ def app_document(view, strategy_id, close):
                  current_conditions=cond, evidence=evidence, transitions=transitions,
                  focus=focus, summary=summary, badge=_badge(row), chart=_chart(view, row, lifecycle == 'Active'),
                  entry_window=row.get('entry_window') if row and lifecycle == 'Active' else None)
+    if name == 'Swing AVWAP':
+        stage['chart']['avwap'] = view.get('avwap')
     # List grouping: waiting for a new signal vs an episode that ended, with a one-line reason.
     if lifecycle == 'Active':
         stage['state'], stage['end_reason'] = ('hold' if row['outcome'] == 'holding' else 'live'), None
