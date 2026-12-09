@@ -71,7 +71,9 @@ struct DecisionWorkspace:View {
     @State private var summary:[String:SignalSummaryRow]=[:]
     @State private var summarizing=false
     @State private var showTable=false
-    @State private var cache:[String:DecisionItem]=[:]  // documents already read in this list
+    /// Documents already read, kept across date/ticker changes for this app run (key: entry id + session).
+    @MainActor private static var cache:[String:DecisionItem]=[:]
+    private static func key(_ e:DeskEntry)->String {e.id+"|"+e.session}
     /// Day's signals plus still-tracked episodes, highest Stage first once the summary is in.
     private var entries:[DeskEntry] {
         let latest=tracker?.session ?? events.map(\.session).max() ?? ""
@@ -269,6 +271,11 @@ struct DecisionWorkspace:View {
             // Keep the open document when the order changes.
             // Start from the highest Stage unless the user already moved on; then keep their document.
             if index != 0,let previous,let i=entries.firstIndex(where:{$0.id==previous}) {index=i}
+            // Read the other documents ahead in the background so switching tickers needs no wait.
+            for e in entries where Self.cache[Self.key(e)]==nil {
+                guard !Task.isCancelled else {return}
+                if let loaded=await Self.fetch(e)?.item {Self.cache[Self.key(e)]=loaded}
+            }
         }
     }
     private func metric(_ title:String,_ value:String)->some View {VStack(alignment:.leading,spacing:6){Text(title).font(.system(size:14,weight:.medium));Text(value).font(.system(size:20,weight:.bold))}.frame(maxWidth:.infinity,alignment:.leading)}
@@ -411,21 +418,26 @@ struct DecisionWorkspace:View {
     }
     private func load() async {
         guard let event=selectedEvent else{item=nil;error="";loading=false;return}
-        if let cached=cache[event.id] {item=cached;error="";loading=false;strategyIndex=bestStrategy(cached);return}
+        if let cached=Self.cache[Self.key(event)] {item=cached;error="";loading=false;strategyIndex=bestStrategy(cached);return}
         loading=true;error="";item=nil;strategyIndex=0
+        let result=await Self.fetch(event)
+        guard !Task.isCancelled else{return}
+        if let cached=Self.cache[Self.key(event)],result?.item==nil {item=cached;error="";loading=false;strategyIndex=bestStrategy(cached);return}
+        item=result?.item;error=result?.error ?? (result?.ok==true ? "":"분석 자료를 읽지 못했습니다.");loading=false
+        if let loaded=item {Self.cache[Self.key(event)]=loaded;strategyIndex=bestStrategy(loaded)}
+    }
+    /// Runs decision_data.py for one entry (a few seconds: full replay plus Stage v2).
+    private static func fetch(_ event:DeskEntry) async->DecisionReply? {
         let selected=event.ticker
         let eventID=event.eventID ?? ""  // tracked episodes: analysis at the latest session, no event link
         let session=event.session
-        let result:DecisionReply?=await Task.detached(priority:.utility) {
+        return await Task.detached(priority:.utility) {
             let runtime=FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/PulseDesk/engine")
             guard let script=Bundle.main.url(forResource:"decision_data",withExtension:"py") else{return nil}
             let p=Process();p.executableURL=runtime.appendingPathComponent(".venv/bin/python");p.arguments=["-B",script.path,runtime.path,selected,eventID,session]
             let pipe=Pipe();p.standardOutput=pipe;p.standardError=FileHandle.nullDevice
             do {try p.run();let bytes=pipe.fileHandleForReading.readDataToEndOfFile();p.waitUntilExit();return try JSONDecoder().decode(DecisionReply.self,from:bytes)} catch{return nil}
         }.value
-        guard !Task.isCancelled else{return}
-        item=result?.item;error=result?.error ?? (result?.ok==true ? "":"분석 자료를 읽지 못했습니다.");loading=false
-        if let loaded=item {cache[event.id]=loaded;strategyIndex=bestStrategy(loaded)}
     }
     /// The most urgent strategy opens first: entry next (3·4) → watching (1·2) → holding (5) → ended.
     private func bestStrategy(_ x:DecisionItem)->Int {
