@@ -10,10 +10,16 @@ HOLD_DAYS = 20
 
 
 def priority(stage):
-    """Lower is more urgent: entry next (3·4) → watching (1·2) → holding (5) → ended or waiting."""
+    """List group, lower first: entry next (3·4) → watching (1·2) → holding (5) → waiting (no episode) → ended."""
     if stage['lifecycle'] != 'Active':
-        return 3
+        return 3 if stage.get('state') == 'wait' else 4
     return 0 if stage['stage'] in (3, 4) else 1 if stage['stage'] in (1, 2) else 2
+
+
+def pick(stage):
+    """Which strategy document stands for the ticker: active ones by urgency, then an ended episode over none."""
+    return (priority(stage) if stage['lifecycle'] == 'Active' else 3 if stage.get('state') == 'ended' else 4,
+            -stage['stage'], -stage['peak_stage'])
 
 
 FAMILY = {'momentum': '모멘텀', 'money_flow': '자금 흐름', 'trend': '추세', 'pattern': '패턴', 'divergence': '다이버전스'}
@@ -44,7 +50,7 @@ def main():
                     docs.append((stage, plan))
                 cache[key] = (view, docs)
             view, docs = cache[key]
-            stage, plan = min(docs, key=lambda d: (priority(d[0]), -d[0]['stage'], -d[0]['peak_stage']))
+            stage, plan = min(docs, key=lambda d: pick(d[0]))
             name = stage['strategy']
             live = next((r for r in view.get('items', []) if r['strategy'] == name and r['outcome'] == 'holding'), None)
             holding = dict(held=live['days_held'], hold_days=HOLD_DAYS, unrealized=live.get('unrealized'),
@@ -61,7 +67,7 @@ def main():
                              expected=expected, risk=risk, rr=plan.get('rr'), own_win=own.get('win'), own_mean=own.get('mean'), own_n=own.get('n', 0), win=cell.get('win'), mean=cell.get('mean'), n=cell.get('n', 0),
                              score=view.get('score', 0), families=[FAMILY.get(f, f) for f in view.get('families', [])],
                              grade=view.get('grade'), priority=priority(stage), holding=holding,
-                             entry_window=stage.get('entry_window')))
+                             entry_window=stage.get('entry_window'), end_reason=stage.get('end_reason')))
         except Exception as err:
             rows.append(dict(id=e['id'], ticker=ticker, session=session, error=f'{type(err).__name__}: {err}'))
     print(json.dumps(dict(ok=True, rows=rows), ensure_ascii=False, allow_nan=False))

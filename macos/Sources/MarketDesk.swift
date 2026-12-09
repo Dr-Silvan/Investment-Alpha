@@ -26,7 +26,7 @@ struct Signal: Codable, Equatable, Identifiable {
     let marketSummary:String?
     let marketSession:String?
     let marketDetails:String?
-    var buy:Bool {kind=="BUY_CANDIDATE" || kind=="LASER_BUY_CANDIDATE" || kind=="HARMONIC_BUY_CANDIDATE"}
+    var buy:Bool {kind=="BUY_CANDIDATE" || kind=="HARMONIC_BUY_CANDIDATE"}
     var label:String {buy ? "매수 후보" : "의심"}
     var recalculated:Bool {["rule_recalculated","historical_replay","manual_reanalysis"].contains(origin)}
     var reconstructed:Bool {origin=="reconstructed" || recalculated}

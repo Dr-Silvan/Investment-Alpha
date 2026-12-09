@@ -17,8 +17,9 @@ class AppRecommendationTests(unittest.TestCase):
             connection=control_store.connection
             with patch.object(control_cli,'ROOT',root),patch.object(control_store,'sync_watchlist'),patch.object(control_store,'connection',side_effect=lambda *_args,**_kwargs:connection(root)),patch.object(control_store,'notifications_enabled',return_value=True),patch.object(control_cli.subprocess,'run'):
                 result=control_cli.snapshot()
-            self.assertEqual({e['id'] for e in result['events']},{k for k,_ in eligible(items)})
+            # Laser was removed from the app (2026-12-09): its records stay in the DB but are not shown.
+            self.assertEqual({e['id'] for e in result['events']},{k for k,_ in eligible(items) if 'LASER' not in k})
             statuses={r['symbol']:r['status'] for r in result['stocks']}
             self.assertEqual(statuses['AMGN'],'새 신호 없음')
-            self.assertIn('매수 후보',statuses['TGT'])
+            self.assertEqual(statuses['TGT'],'새 신호 없음')
             with connection(root) as db:self.assertEqual(db.execute('select count(*) from signal_records').fetchone()[0],3)

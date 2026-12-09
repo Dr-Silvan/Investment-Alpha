@@ -17,14 +17,12 @@ def load(path,default):
 def snapshot():
     store.sync_watchlist()
     report=load(ROOT/'data/watchlist/latest_scan.json',{})
-    laser_config=load(ROOT/'laser_config.json',{})
     status={}
     for row in report.get('results',[]):
         buys=[];near=[]
         for event in row.get('discount',{}).get('events',[]):
             (buys if event.get('kind')=='BUY_CANDIDATE' else near).append(str(event['period'])+'일')
         if row.get('event')=='BUY_CANDIDATE':buys.append('AVWAP')
-        if laser_config.get('enabled') and row.get('date','')>laser_config.get('effective_after_session','9999') and row.get('laser',{}).get('status')=='BUY_CANDIDATE':buys.append('Laser 종목 조건')
         from harmonic_signals import EFFECTIVE_AFTER_SESSION
         if row.get('date','')>EFFECTIVE_AFTER_SESSION and row.get('harmonic_signal',{}).get('status')=='BUY_CANDIDATE':buys.append('Harmonics 새 상승 패턴')
         if row.get('event')=='SUSPICION_STARTED' or row.get('mechanical_suspicion'):near.append('AVWAP')
@@ -53,7 +51,8 @@ def snapshot():
     except Exception:due=''
     event_list=[]
     for e in events:
-        if not is_recommendation(e['kind']):continue
+        # Laser was removed from the app (2026-12-09); older Laser records stay in the DB but are not shown.
+        if not is_recommendation(e['kind']) or e['kind'].startswith('LASER'):continue
         event_list.append(dict(id=e['event_key'],ticker=e['ticker'],session=e['session'],kind=e['kind'],body=e['body'],origin=e['origin'],observedAt=e['observed_utc'] or '',delivery=e.get('delivery_status') or 'not_sent'))
     evidence={}
     try:
