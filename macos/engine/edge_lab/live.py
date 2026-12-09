@@ -207,14 +207,37 @@ def recent_divergences(data):
     return out
 
 
-def avwap_series(data, sessions=260):
-    """The Dynamic AVWAP line (engine.calculate) for the last `sessions` bars: date, value and
-    the anchor date, so the app can break the line where the anchor moves."""
+def avwap_series(data, sessions=260, base_apt=20):
+    """Anchored VWAP curves for the chart, TradingView style: one from the latest swing-low
+    anchor (support) and one from the latest swing-high anchor (resistance), each drawn from
+    its anchor bar to the last bar. Anchors and the decaying VWAP formula are the production
+    Dynamic AVWAP's (engine.calculate, default settings)."""
+    import math
     from engine import calculate
+    bars, states = data.objs, calculate(data.objs)
+    apt = math.floor(max(5, min(300, base_apt)) + .5)
+    alpha = 1 - math.exp(-math.log(2) / apt)
+    index = {b.date: i for i, b in enumerate(bars)}
+    latest = {}
+    for s in states:
+        if s.anchor_date is not None:
+            latest[s.direction] = (s.anchor_date, s.anchor_price, s.anchor_label)
+    first = max(0, len(bars) - sessions)
     out = []
-    for s in calculate(data.objs)[-sessions:]:
-        if s.vwap is not None:
-            out.append(dict(date=s.date, value=round(s.vwap, 4), anchor=s.anchor_date))
+    for direction, kind in ((1, 'support'), (-1, 'resistance')):
+        if direction not in latest:
+            continue
+        day, price, label = latest[direction]
+        x = index[day]
+        p, vol, pts = price * bars[x].volume, bars[x].volume, []
+        for j in range(x, len(bars)):
+            b = bars[j]
+            p = (1 - alpha) * p + alpha * ((b.high + b.low + b.close) / 3) * b.volume
+            vol = (1 - alpha) * vol + alpha * b.volume
+            if j >= first and vol > 0:
+                pts.append(dict(date=b.date, value=round(p / vol, 4)))
+        if pts:
+            out.append(dict(kind=kind, anchor=day, price=round(price, 4), label=label or None, points=pts))
     return out
 
 
