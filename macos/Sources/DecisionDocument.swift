@@ -75,7 +75,10 @@ struct DecisionWorkspace:View {
     /// Day's signals plus still-tracked episodes, highest Stage first once the summary is in.
     private var entries:[DeskEntry] {
         let latest=tracker?.session ?? events.map(\.session).max() ?? ""
-        var list=events.map{DeskEntry(id:$0.id,ticker:$0.ticker,session:$0.session,eventID:$0.id,tracked:false,isNew:$0.session==latest)}
+        // "전체 날짜" shows today's snapshot (latest session + tracked); a picked date shows that day.
+        let newest=max(tracker?.session ?? "",events.map(\.session).max() ?? "")
+        let shown=selectedDate==nil ? events.filter{$0.session==newest}:events
+        var list=shown.map{DeskEntry(id:$0.id,ticker:$0.ticker,session:$0.session,eventID:$0.id,tracked:false,isNew:$0.session==latest)}
         if let t=tracker,selectedDate==nil || selectedDate==t.session {
             let today=Set(list.filter{$0.session==t.session}.map(\.ticker))
             var added=Set<String>()
