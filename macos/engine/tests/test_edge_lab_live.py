@@ -2,7 +2,9 @@ import json
 import unittest
 from pathlib import Path
 
-from edge_lab.live import STRATEGY_OF, app_document, stage_view
+from types import SimpleNamespace
+
+from edge_lab.live import STRATEGY_OF, app_document, entry_window, stage_view
 from edge_lab.stage_stats import HORIZONS, hold
 
 HISTORY = Path(__file__).parent / 'fixtures/primary_baseline_v1/history'
@@ -77,6 +79,16 @@ class LiveViewTests(unittest.TestCase):
                     cell = stages.get(str(k), {}).get(d)
                     if cell and cell['n']:
                         self.assertTrue(0 <= cell['win'] <= 1)
+
+
+class EntryWindowTests(unittest.TestCase):
+    def test_window_counts_remaining_sessions_and_rr(self):
+        ep = SimpleNamespace(trigger=110.0, max_entry=115.0, stop=100.0, t1=140.0, deadline=12)
+        w = entry_window(ep, '2026-12-04', 10)  # Friday; deadline two sessions ahead
+        self.assertEqual(w['sessions_left'], 2)
+        self.assertEqual((w['start'], w['until']), ('2026-12-07', '2026-12-08'))
+        self.assertAlmostEqual(w['rr'], 3.0)
+        self.assertEqual((w['trigger'], w['max_entry'], w['stop'], w['target']), (110.0, 115.0, 100.0, 140.0))
 
 
 if __name__ == '__main__':

@@ -38,7 +38,7 @@ let evidence:[String:DecisionStageEvidence]
 let transitions:[DecisionTransition]
 // Stage v2 (edge_lab) fields; absent only when the v2 calculation failed.
 let version:String?;let focus:String?;let summary:String?;let principles:[String]?;let validation:String?
-let strategy:String?;let grade:String?;let score:Int?;let badge:String?;let chart:StageChart?}
+let strategy:String?;let grade:String?;let score:Int?;let badge:String?;let chart:StageChart?;let entry_window:EntryWindow?}
 private struct DecisionStageEvidence:Decodable {let session:String;let reason:String}
 private struct DecisionTransition:Decodable {let session:String;let reason:String}
 private struct DecisionCondition:Decodable {let status:String;let reason:String}
@@ -84,8 +84,7 @@ struct DecisionWorkspace:View {
         }
         let order=Dictionary(list.enumerated().map{($1.id,$0)},uniquingKeysWith:{a,_ in a})
         return list.sorted {a,b in
-            let sa=summary[a.id]?.stage ?? -1,sb=summary[b.id]?.stage ?? -1
-            return sa != sb ? sa>sb:(order[a.id] ?? 0)<(order[b.id] ?? 0)
+            StageGroup.before(summary[a.id],summary[b.id]) ?? ((order[a.id] ?? 0)<(order[b.id] ?? 0))
         }
     }
     private var selectedEvent:DeskEntry? {let e=entries;return e.isEmpty ? nil:e[min(index,e.count-1)]}
@@ -123,6 +122,7 @@ struct DecisionWorkspace:View {
                             Text(x.freshness_note ?? "자료 기준일 확인 필요").font(.caption).foregroundStyle(Desk.yellow)
                         }
                         Divider()
+                        if let w=x.stage.entry_window {EntryWindowCard(w:w)}
                         HStack(alignment:.top) {
                             VStack(alignment:.leading,spacing:10) {
                                 Text("현재 가격 · 저장 종가").foregroundStyle(Desk.muted)
@@ -406,12 +406,13 @@ struct DecisionWorkspace:View {
         item=result?.item;error=result?.error ?? (result?.ok==true ? "":"분석 자료를 읽지 못했습니다.");loading=false
         if let loaded=item {cache[event.id]=loaded;strategyIndex=bestStrategy(loaded)}
     }
-    /// The strategy whose Stage v2 episode is furthest along opens first.
+    /// The most urgent strategy opens first: entry next (3·4) → watching (1·2) → holding (5) → ended.
     private func bestStrategy(_ x:DecisionItem)->Int {
         let docs=x.strategy_documents
-        return docs.indices.max(by:{
-            let a=docs[$0].stage,b=docs[$1].stage
-            return (a.lifecycle=="Active" ? 1:0,a.stage,a.peak_stage)<(b.lifecycle=="Active" ? 1:0,b.stage,b.peak_stage)
-        }) ?? 0
+        func key(_ s:DecisionStage)->(Int,Int,Int) {
+            let g=s.lifecycle != "Active" ? 3:[3,4].contains(s.stage) ? 0:s.stage==5 ? 2:1
+            return (g,-s.stage,-s.peak_stage)
+        }
+        return docs.indices.min(by:{key(docs[$0].stage)<key(docs[$1].stage)}) ?? 0
     }
 }

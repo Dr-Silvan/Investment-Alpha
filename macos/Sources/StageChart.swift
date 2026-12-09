@@ -229,6 +229,75 @@ struct SignalSummaryRow:Decodable,Identifiable {
     let expected:Double?;let risk:Double?;let rr:Double?;let win:Double?;let mean:Double?;let n:Int?
     let own_win:Double?;let own_mean:Double?;let own_n:Int?
     let score:Int?;let families:[String]?;let grade:String?;let error:String?
+    let priority:Int?;let holding:StageHolding?;let entry_window:EntryWindow?
+    /// 0 진입 직전(Stage 3·4) · 1 관찰 중(1·2) · 2 보유 관리(5) · 3 관찰 종료·대기
+    var group:Int {priority ?? (active != true ? 3:[3,4].contains(stage ?? 0) ? 0:(stage ?? 0)==5 ? 2:1)}
+}
+/// Stage 3 → 4: the rule buys on the first session (start…until) whose high passes the trigger,
+/// at max(open, trigger), and skips it when that price is above max_entry.
+struct EntryWindow:Decodable {
+    let trigger:Double;let max_entry:Double;let stop:Double;let target:Double;let rr:Double?
+    let sessions_left:Int;let start:String?;let until:String?
+    static func day(_ s:String?)->String {
+        guard let s,let d=ISO8601DateFormatter.day.date(from:s) else {return "—"}
+        let f=DateFormatter();f.locale=Locale(identifier:"ko_KR");f.timeZone=TimeZone(identifier:"UTC");f.dateFormat="M/d(E)"
+        return f.string(from:d)
+    }
+    var period:String {start==until ? Self.day(start):Self.day(start)+" ~ "+Self.day(until)}
+}
+extension ISO8601DateFormatter {
+    static let day:ISO8601DateFormatter={let f=ISO8601DateFormatter();f.formatOptions=[.withFullDate];return f}()
+}
+struct EntryWindowCard:View {
+    let w:EntryWindow
+    func money(_ x:Double)->String {String(format:"$%.2f",x)}
+    var body:some View {
+        VStack(alignment:.leading,spacing:10) {
+            HStack(spacing:8) {
+                Image(systemName:"scope").font(.title3)
+                Text("매수 고려 시점").font(.system(size:18,weight:.bold))
+                Text("남은 \(w.sessions_left)거래일").font(.system(size:12,weight:.bold)).padding(.horizontal,8).padding(.vertical,3)
+                    .background(Desk.yellow.opacity(0.18),in:Capsule())
+                Spacer()
+            }
+            HStack(alignment:.firstTextBaseline,spacing:18) {
+                VStack(alignment:.leading,spacing:2) {
+                    Text("언제").font(.caption).foregroundStyle(Desk.muted)
+                    Text(w.period).font(.system(size:20,weight:.bold))
+                    Text("정규장 중").font(.caption).foregroundStyle(Desk.muted)
+                }
+                VStack(alignment:.leading,spacing:2) {
+                    Text("돌파가 (이 가격 위로 오르면)").font(.caption).foregroundStyle(Desk.muted)
+                    Text(money(w.trigger)+" ↑").font(.system(size:24,weight:.heavy)).foregroundStyle(Desk.green)
+                    Text("반응 봉 고가").font(.caption).foregroundStyle(Desk.muted)
+                }
+                VStack(alignment:.leading,spacing:2) {
+                    Text("최대 진입가 (넘으면 건너뜀)").font(.caption).foregroundStyle(Desk.muted)
+                    Text(money(w.max_entry)).font(.system(size:20,weight:.bold)).foregroundStyle(Desk.yellow)
+                    Text("추격 금지선").font(.caption).foregroundStyle(Desk.muted)
+                }
+                VStack(alignment:.leading,spacing:2) {
+                    Text("손절 · 1차 목표").font(.caption).foregroundStyle(Desk.muted)
+                    Text(money(w.stop)+" · "+money(w.target)).font(.system(size:16,weight:.semibold))
+                    Text("손익비 "+(w.rr.map{String(format:"1 : %.1f",$0)} ?? "—")+" (돌파가 기준)").font(.caption).foregroundStyle(Desk.muted)
+                }
+            }
+            Text("규칙: 기간 안에 주가가 \(money(w.trigger))를 넘는 첫 거래일에 산다고 봅니다. 장이 \(money(w.max_entry))보다 높게 시작하면(갭 상승) 추격하지 않고, 기간이 지나도록 넘지 못하면 Stage 2로 돌아갑니다. 종가가 \(money(w.stop)) 아래로 마감해도 무효입니다.")
+                .font(.callout).fixedSize(horizontal:false,vertical:true)
+            Text("연구용 규칙 · 주문 기능 없음 · 투자 판단은 직접").font(.caption).foregroundStyle(Desk.muted)
+        }.padding(16).frame(maxWidth:.infinity,alignment:.leading)
+            .background(Desk.green.opacity(0.08),in:RoundedRectangle(cornerRadius:12))
+            .overlay(RoundedRectangle(cornerRadius:12).stroke(Desk.green,lineWidth:2))
+    }
+}
+struct StageHolding:Decodable {let held:Int;let hold_days:Int;let unrealized:Double?;let stop:Double?}
+enum StageGroup {
+    static let titles=["진입 직전 · Stage 3·4","관찰 중 · Stage 1·2","보유 관리 · Stage 5","관찰 종료 · 대기"]
+    /// Most urgent first, then higher Stage inside a group.
+    static func before(_ a:SignalSummaryRow?,_ b:SignalSummaryRow?)->Bool? {
+        let ka=(a?.group ?? 4,-(a?.stage ?? -1)),kb=(b?.group ?? 4,-(b?.stage ?? -1))
+        return ka==kb ? nil:ka<kb
+    }
 }
 struct SignalSummaryReply:Decodable {let ok:Bool;let rows:[SignalSummaryRow];let error:String?}
 /// One row of the analysis list: a detected signal, or a Stage v2 episode still tracked today.
@@ -291,10 +360,11 @@ struct SignalSummaryTable:View {
             .help(companies.first(where:{$0.ticker==ticker})?.profile.sector ?? "")
     }
     func copy() {
-        let head=["종목","구분","섹터","전략","Stage","상태","목표까지","손절까지","손익비","성공률 S&P500","평균 S&P500","성공률 종목","평균 종목","보조지표"]
+        let head=["종목","구분","묶음","매수 돌파가","매수 기간","최대 진입가","섹터","전략","Stage","상태","목표까지","손절까지","손익비","성공률 S&P500","평균 S&P500","성공률 종목","평균 종목","보조지표"]
         let rows=events.map {e->[String] in
             let r=summary[e.id]
-            return [e.ticker,e.isNew ? "NEW":e.tracked ? "추적":"",sector(e.ticker),(r?.stage ?? 0)>0 ? (r?.strategy ?? ""):"",
+            return [e.ticker,e.isNew ? "NEW":e.tracked ? "추적":"",StageGroup.titles[min(r?.group ?? 3,3)],
+                    r?.entry_window.map{String(format:"%.2f",$0.trigger)} ?? "",r?.entry_window?.period ?? "",r?.entry_window.map{String(format:"%.2f",$0.max_entry)} ?? "",sector(e.ticker),(r?.stage ?? 0)>0 ? (r?.strategy ?? ""):"",
                     "\(r?.stage ?? 0)",r?.badge ?? "",pct(r?.expected,signed:true),pct(r?.risk,signed:true),r?.rr.map{String(format:"1:%.1f",$0)} ?? "",
                     pct(r?.win),pct(r?.mean,signed:true),(r?.own_n ?? 0)>0 ? pct(r?.own_win):"",(r?.own_n ?? 0)>0 ? pct(r?.own_mean,signed:true):"",
                     "\(r?.score ?? 0)/5 "+(r?.families ?? []).joined(separator:",")]
@@ -340,7 +410,14 @@ struct SignalSummaryTable:View {
                         .foregroundStyle((r?.active ?? false) ? Desk.yellow:Desk.ink).lineLimit(1)
                 }.frame(width:170,alignment:.leading)
                 VStack(alignment:.leading,spacing:3) {
-                    if r?.expected != nil {
+                    if let w=r?.entry_window {
+                        Text("매수 "+String(format:"$%.2f",w.trigger)+" ↑").font(.system(size:15,weight:.heavy)).foregroundStyle(Desk.green)
+                        Text("~"+EntryWindow.day(w.until)+" · 최대 "+String(format:"$%.2f",w.max_entry)).font(.system(size:12,weight:.semibold)).lineLimit(1).minimumScaleFactor(0.8)
+                    } else if let h=r?.holding {
+                        Text("보유 \(h.held)/\(h.hold_days)거래일").font(.system(size:15,weight:.bold))
+                        Text("평가 "+pct(h.unrealized,signed:true)+" · 손절 "+(h.stop.map{String(format:"$%.2f",$0)} ?? "—")).font(.system(size:13,weight:.semibold))
+                            .foregroundStyle((h.unrealized ?? 0)>=0 ? Desk.green:Desk.red)
+                    } else if r?.expected != nil {
                         HStack(spacing:8) {
                             Text("▲ "+pct(r?.expected,signed:true)).foregroundStyle(Desk.green)
                             Text("▼ "+pct(r?.risk,signed:true)).foregroundStyle(Desk.red)
@@ -378,10 +455,13 @@ struct SignalSummaryTable:View {
             ScrollView {
                 LazyVStack(alignment:.leading,spacing:0) {
                     let all=Array(events.enumerated())
-                    let live=all.filter{summary[$0.element.id]?.active==true}
-                    let rest=all.filter{summary[$0.element.id]?.active != true}
-                    if !live.isEmpty {section("Stage 진행 중 · \(live.count)",Desk.yellow);ForEach(live,id:\.element.id) {i,e in row(i,e)}}
-                    if !rest.isEmpty {section("관찰 종료 · 대기 · \(rest.count)",Desk.ink);ForEach(rest,id:\.element.id) {i,e in row(i,e)}}
+                    ForEach(0..<4,id:\.self) {g in
+                        let part=all.filter{(summary[$0.element.id]?.group ?? 3)==g}
+                        if !part.isEmpty {
+                            section(StageGroup.titles[g]+" · \(part.count)",g==0 ? Desk.yellow:g==1 ? Desk.green:Desk.ink)
+                            ForEach(part,id:\.element.id) {i,e in row(i,e)}
+                        }
+                    }
                 }
             }.background(Desk.sheet).clipShape(RoundedRectangle(cornerRadius:10)).overlay(RoundedRectangle(cornerRadius:10).stroke(Desk.line))
             HStack(spacing:16) {
