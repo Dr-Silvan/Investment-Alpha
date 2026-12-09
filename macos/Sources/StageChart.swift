@@ -6,7 +6,15 @@ import SwiftUI
 struct StageLevel:Decodable {let label:String;let price:Double;let kind:String}
 struct StageZone:Decodable {let low:Double;let high:Double;let label:String}
 struct StageScenario:Decodable {let kind:String;let success:String;let failure:String;let stop:Double;let target:Double;let pivot:Double}
-struct StageChart:Decodable {let levels:[StageLevel];let zone:StageZone?;let scenario:StageScenario?}
+/// One piece of evidence inside a cluster: which family (VP, Fibonacci, EMA, swing, strategy line) and its price.
+struct StageBandMember:Decodable {let family:String;let name:String;let price:Double?}
+/// Support / target / resistance cluster: price levels from two or more families within 0.5 ATR of each other.
+struct StageBand:Decodable {
+    let low:Double;let high:Double;let kind:String;let families:[String];let members:[StageBandMember]
+    var title:String {kind=="support" ? "지지 구간":kind=="target" ? "1차 목표 구간":"저항 구간"}
+    var isPoint:Bool {high-low<1e-9}
+}
+struct StageChart:Decodable {let levels:[StageLevel];let zone:StageZone?;let bands:[StageBand]?;let scenario:StageScenario?}
 struct StageChartPoint {let date:String;let close:Double}
 struct StageChartSwing {let label:String;let price:Double;let date:String}
 
@@ -17,39 +25,48 @@ struct StageChartView:View {
     @State private var showSwing=true
     @State private var showScenario=true
     static let swingColor=Color(hex:0x5B76B5)
+    static let resistColor=Color(hex:0xB4553A)
+    static func bandColor(_ kind:String)->Color {kind=="support" ? Desk.green:kind=="target" ? Color(hex:0x3F7FA6):resistColor}
     func money(_ x:Double)->String {String(format:"$%.2f",x)}
     func color(_ kind:String)->Color {
         switch kind {
         case "stop":return Desk.red
         case "target":return Desk.green
-        case "trigger","trend":return Desk.yellow
-        case "entry":return Desk.ink
-        default:return Desk.green.opacity(0.8)
+        case "trigger":return Desk.yellow
+        default:return Desk.ink
         }
     }
     var current:Double {points.last?.close ?? 0}
     var scenario:StageScenario? {showScenario ? chart?.scenario:nil}
-    func visible(_ l:StageLevel)->Bool {l.price<current ? showSupport:showResistance}
+    /// Clusters to draw; falls back to the Stage 2 zone for older documents.
+    var bands:[StageBand] {
+        if let b=chart?.bands,!b.isEmpty {return b}
+        if let z=chart?.zone {return [StageBand(low:z.low,high:z.high,kind:"support",families:[],members:[])]}
+        return []
+    }
+    func visible(_ b:StageBand)->Bool {b.kind=="support" ? showSupport:showResistance}
     var range:(Double,Double)? {
         var values=points.map(\.close)
         if let s=chart?.scenario {values+=[s.stop,s.target,s.pivot]}
-        if let z=chart?.zone {values+=[z.low,z.high]}
+        for b in bands where b.kind != "resistance" {values+=[b.low,b.high]}
         guard var lo=values.min(),var hi=values.max(),hi>lo else {return nil}
+        // Include the second resistance only when it is close, so the price line keeps its room.
+        for b in bands where b.kind=="resistance" && b.low<=hi+(hi-lo)*0.25 {hi=max(hi,b.high)}
         let pad=(hi-lo)*0.06;lo-=pad;hi+=pad
         return (lo,hi)
     }
-    var outside:[StageLevel] {
+    var outside:[String] {
         guard let (lo,hi)=range else {return []}
-        return (chart?.levels ?? []).filter{$0.price<lo || $0.price>hi}
+        let b=bands.filter{$0.high<lo || $0.low>hi}.map{"\($0.title) \(money($0.low))\($0.isPoint ? "":"–"+money($0.high)) \($0.low>current ? "↑":"↓")"}
+        let l=(chart?.levels ?? []).filter{$0.price<lo || $0.price>hi}.map{"\($0.label) \(money($0.price)) \($0.price>current ? "↑":"↓")"}
+        return b+l
     }
     var body:some View {
         VStack(alignment:.leading,spacing:10) {
             canvas.frame(height:360)
-            if !outside.isEmpty {
-                Text("화면 밖 · "+outside.map{"\($0.label) \(money($0.price)) \($0.price>current ? "↑":"↓")"}.joined(separator:" · ")).font(.caption)
-            }
+            if !outside.isEmpty {Text("화면 밖 · "+outside.joined(separator:" · ")).font(.callout)}
             HStack(spacing:18) {
-                toggle("지지선",$showSupport);toggle("저항선",$showResistance)
+                toggle("지지 구간",$showSupport);toggle("목표·저항 구간",$showResistance)
                 toggle("스윙 구조",$showSwing);toggle("가상 시나리오",$showScenario)
             }
         }
@@ -59,27 +76,45 @@ struct StageChartView:View {
             Label(title,systemImage:value.wrappedValue ? "checkmark.circle.fill":"circle").font(.callout)
         }.buttonStyle(.plain).foregroundStyle(value.wrappedValue ? Desk.ink:Desk.muted)
     }
+    /// Spread label centres so no two are closer than `gap`, keeping them inside [top, bottom].
+    static func spread(_ ys:[CGFloat],gap:CGFloat,top:CGFloat,bottom:CGFloat)->[CGFloat] {
+        let order=ys.indices.sorted{ys[$0]<ys[$1]}
+        var out=ys
+        var last=top-gap
+        for i in order {out[i]=max(ys[i],last+gap);last=out[i]}
+        // Push back up if the stack ran past the bottom.
+        var limit=bottom
+        for i in order.reversed() {out[i]=min(out[i],limit);limit=out[i]-gap}
+        return out
+    }
+    /// Text on a paper-coloured pill so it stays readable over lines and bands.
+    static func tag(_ ctx:GraphicsContext,_ text:Text,_ at:CGPoint,_ anchor:UnitPoint,_ tint:Color) {
+        let r=ctx.resolve(text),size=r.measure(in:CGSize(width:400,height:40))
+        let w=size.width+12,h=size.height+6
+        let origin=CGPoint(x:at.x-anchor.x*w,y:at.y-anchor.y*h)
+        let box=CGRect(origin:origin,size:CGSize(width:w,height:h))
+        ctx.fill(Path(roundedRect:box,cornerRadius:6),with:.color(Desk.sheet.opacity(0.94)))
+        ctx.stroke(Path(roundedRect:box,cornerRadius:6),with:.color(tint.opacity(0.55)),lineWidth:1)
+        ctx.draw(r,at:CGPoint(x:box.midX,y:box.midY),anchor:.center)
+    }
     var canvas:some View {
         Canvas(rendersAsynchronously:true) {ctx,size in
             guard points.count>1,let (lo,hi)=range else {return}
-            let left:CGFloat=12,right=size.width-12,split=size.width*(scenario==nil ? 0.86:0.64)
+            let left:CGFloat=12,right=size.width-12,split=size.width*(scenario==nil ? 0.86:0.62)
             func y(_ p:Double)->CGFloat {30+(hi-p)/(hi-lo)*(size.height-60)}
             func x(_ i:Int)->CGFloat {left+CGFloat(i)/CGFloat(points.count-1)*(split-left)}
-            // Focus zone.
-            if showSupport,let z=chart?.zone {
-                ctx.fill(Path(CGRect(x:left,y:y(z.high),width:right-left,height:max(4,y(z.low)-y(z.high)))),with:.color(Desk.green.opacity(0.13)))
-                ctx.draw(Text(z.label).font(.caption).foregroundColor(Desk.green),at:CGPoint(x:left+4,y:y(z.low)+3),anchor:.topLeading)
+            // Clusters: one shaded band each, one label each (no per-level lines).
+            let shown=bands.filter{visible($0) && $0.high>=lo && $0.low<=hi}
+            for b in shown {
+                let c=Self.bandColor(b.kind)
+                let top=y(min(hi,b.high)),bottom=y(max(lo,b.low))
+                let rect=CGRect(x:left,y:top-(b.isPoint ? 3:0),width:right-left,height:max(6,bottom-top))
+                ctx.fill(Path(rect),with:.color(c.opacity(b.isPoint ? 0.30:0.15)))
+                var edge=Path();edge.move(to:CGPoint(x:left,y:rect.minY));edge.addLine(to:CGPoint(x:right,y:rect.minY))
+                edge.move(to:CGPoint(x:left,y:rect.maxY));edge.addLine(to:CGPoint(x:right,y:rect.maxY))
+                ctx.stroke(edge,with:.color(c.opacity(0.45)),lineWidth:1)
             }
-            // Key lines, labels nudged apart.
-            var used:[CGFloat]=[]
-            for l in (chart?.levels ?? []).filter({visible($0) && $0.price>=lo && $0.price<=hi}).sorted(by:{$0.price>$1.price}) {
-                var line=Path();line.move(to:CGPoint(x:left,y:y(l.price)));line.addLine(to:CGPoint(x:right,y:y(l.price)))
-                ctx.stroke(line,with:.color(color(l.kind).opacity(0.85)),style:StrokeStyle(lineWidth:1.6,dash:[7,5]))
-                var ly=y(l.price)-3
-                while used.contains(where:{abs($0-ly)<15}) {ly+=15}
-                used.append(ly)
-                ctx.draw(Text(l.label+" "+money(l.price)).font(.system(size:13,weight:.semibold)).foregroundColor(color(l.kind)),at:CGPoint(x:right,y:ly),anchor:.bottomTrailing)
-            }
+            let bandY=Self.spread(shown.map{y((min(hi,$0.high)+max(lo,$0.low))/2)},gap:26,top:16,bottom:size.height-30)
             // Price.
             var path=Path()
             for (i,p) in points.enumerated() {let pt=CGPoint(x:x(i),y:y(p.close));if i==0 {path.move(to:pt)} else {path.addLine(to:pt)}}
@@ -96,30 +131,94 @@ struct StageChartView:View {
                 }
             }
             let now=CGPoint(x:split,y:y(current))
-            ctx.fill(Path(ellipseIn:CGRect(x:now.x-7,y:now.y-7,width:14,height:14)),with:.color(Desk.yellow))
-            // Scenario: success path toward the target, failure path through the stop.
+            // Right-hand tags: key prices and scenario outcomes, laid out together so they never overlap.
+            var tags:[(Text,CGFloat,Color)]=[]
+            for l in (chart?.levels ?? []).filter({$0.price>=lo && $0.price<=hi}) {
+                var line=Path();line.move(to:CGPoint(x:split,y:y(l.price)));line.addLine(to:CGPoint(x:right,y:y(l.price)))
+                ctx.stroke(line,with:.color(color(l.kind).opacity(0.7)),style:StrokeStyle(lineWidth:1.2,dash:[4,4]))
+                tags.append((Text(l.label+" "+money(l.price)).font(.system(size:12,weight:.semibold)).foregroundColor(color(l.kind)),y(l.price),color(l.kind)))
+            }
             if let s=scenario {
                 let w=right-split
                 func p(_ f:CGFloat,_ price:Double)->CGPoint {CGPoint(x:split+w*f,y:y(price))}
                 let up:[CGPoint]
                 switch s.kind {
                 case "reaction":
-                    let dip=max(s.stop,min(current,(chart?.zone).map{($0.low+$0.high)/2} ?? current))
-                    up=[now,p(0.15,dip),p(0.35,max(current,s.pivot)+(s.target-max(current,s.pivot))*0.25),p(0.5,max(current,s.pivot)),p(1,s.target)]
+                    let support=bands.first{$0.kind=="support"}
+                    let dip=max(s.stop,min(current,support.map{($0.low+$0.high)/2} ?? current))
+                    up=[now,p(0.15,dip),p(0.35,max(current,s.pivot)+(s.target-max(current,s.pivot))*0.25),p(0.5,max(current,s.pivot)),p(0.85,s.target)]
                 case "breakout":
-                    up=[now,p(0.25,s.pivot),p(0.4,s.pivot-(s.pivot-current)*0.4),p(0.55,s.pivot+(s.target-s.pivot)*0.2),p(1,s.target)]
+                    up=[now,p(0.25,s.pivot),p(0.4,s.pivot-(s.pivot-current)*0.4),p(0.55,s.pivot+(s.target-s.pivot)*0.2),p(0.85,s.target)]
                 default:
-                    up=[now,p(0.3,current+(s.target-current)*0.35),p(0.45,current+(s.target-current)*0.2),p(1,s.target)]
+                    up=[now,p(0.3,current+(s.target-current)*0.35),p(0.45,current+(s.target-current)*0.2),p(0.85,s.target)]
                 }
-                let down=[now,p(0.25,current-(current-s.stop)*0.6),p(0.4,current-(current-s.stop)*0.35),p(1,s.stop-(current-s.stop)*0.25)]
+                let down=[now,p(0.25,current-(current-s.stop)*0.6),p(0.4,current-(current-s.stop)*0.35),p(0.85,s.stop-(current-s.stop)*0.25)]
                 func dotted(_ pts:[CGPoint],_ c:Color) {var path=Path();path.addLines(pts);ctx.stroke(path,with:.color(c),style:StrokeStyle(lineWidth:3,dash:[6,6]))}
                 dotted(up,Desk.green);dotted(down,Desk.red)
-                ctx.draw(Text(s.success).font(.system(size:15,weight:.bold)).foregroundColor(Desk.green),at:CGPoint(x:right,y:min(y(s.target),y(current))-22),anchor:.bottomTrailing)
-                ctx.draw(Text(s.failure).font(.system(size:15,weight:.bold)).foregroundColor(Desk.red),at:CGPoint(x:right,y:min(size.height-4,down.last!.y+14)),anchor:.topTrailing)
+                tags.append((Text("↗ "+s.success).font(.system(size:13,weight:.bold)).foregroundColor(Desk.green),up.last!.y,Desk.green))
+                tags.append((Text("↘ "+s.failure).font(.system(size:13,weight:.bold)).foregroundColor(Desk.red),min(size.height-30,down.last!.y),Desk.red))
+            }
+            ctx.fill(Path(ellipseIn:CGRect(x:now.x-7,y:now.y-7,width:14,height:14)),with:.color(Desk.yellow))
+            // Band labels on the left, over the price history.
+            for (b,ly) in zip(shown,bandY) {
+                let range=b.isPoint ? money(b.low):money(b.low)+"–"+money(b.high)
+                let count=b.families.isEmpty ? "":" · 근거 \(b.families.count)개"
+                Self.tag(ctx,Text(b.title+" "+range+count).font(.system(size:12,weight:.semibold)).foregroundColor(Self.bandColor(b.kind)),
+                         CGPoint(x:left+6,y:ly),UnitPoint(x:0,y:0.5),Self.bandColor(b.kind))
+            }
+            for (t,ty) in zip(tags,Self.spread(tags.map{$0.1},gap:24,top:16,bottom:size.height-30)) {
+                Self.tag(ctx,t.0,CGPoint(x:right,y:ty),UnitPoint(x:1,y:0.5),t.2)
             }
             ctx.draw(Text(points.first?.date ?? "").font(.caption).foregroundColor(Desk.muted),at:CGPoint(x:left,y:size.height-2),anchor:.bottomLeading)
             ctx.draw(Text(session).font(.caption).foregroundColor(Desk.muted),at:CGPoint(x:split,y:size.height-2),anchor:.bottomTrailing)
-        }.accessibilityLabel("실선은 실제 종가, 점선은 다음 단계로 가는 경우와 실패하는 경우의 예시입니다. 예측이 아닙니다.")
+        }.accessibilityLabel("색칠된 띠는 여러 근거가 겹친 지지·목표·저항 구간, 실선은 실제 종가, 점선은 다음 단계로 가는 경우와 실패하는 경우의 예시입니다. 예측이 아닙니다.")
+    }
+}
+
+/// "지지·저항은 어떻게 정했나": each cluster with its evidence, then the rules in plain words.
+struct StageBandExplanation:View {
+    let chart:StageChart
+    func money(_ x:Double)->String {String(format:"$%.2f",x)}
+    var body:some View {
+        DisclosureGroup("지지·저항은 어떻게 정했나") {
+            VStack(alignment:.leading,spacing:14) {
+                ForEach(Array((chart.bands ?? []).enumerated()),id:\.offset) {_,b in
+                    let c=StageChartView.bandColor(b.kind)
+                    VStack(alignment:.leading,spacing:6) {
+                        HStack(spacing:8) {
+                            RoundedRectangle(cornerRadius:3).fill(c.opacity(0.35)).frame(width:18,height:12)
+                            Text(b.title).font(.headline).foregroundStyle(c)
+                            Text(b.isPoint ? money(b.low):money(b.low)+" – "+money(b.high)).font(.headline.monospacedDigit())
+                            Spacer()
+                            if !b.families.isEmpty {Text("근거 \(b.families.count)종류 겹침").font(.callout).foregroundStyle(c)}
+                        }
+                        Grid(alignment:.leading,horizontalSpacing:16,verticalSpacing:4) {
+                            ForEach(Array(b.members.enumerated()),id:\.offset) {_,m in
+                                GridRow {
+                                    Text(m.family).foregroundStyle(c)
+                                    Text(m.name)
+                                    Text(m.price.map(money) ?? "").monospacedDigit().gridColumnAlignment(.trailing)
+                                }
+                            }
+                        }.font(.callout).padding(.leading,26)
+                    }.padding(10).background(c.opacity(0.06),in:RoundedRectangle(cornerRadius:8))
+                }
+                VStack(alignment:.leading,spacing:6) {
+                    Text("정하는 규칙").font(.headline)
+                    rule("1","가격대 후보를 5종류에서 모읍니다: 거래량 분포(POC·VAH·VAL), 피보나치(되돌림 0.382~0.786, 확장 1.272·1.618), 이동평균 EMA 21·50·89, 스윙 고저점, 전략 기준선(AVWAP·Discount 상단·PRZ).")
+                    rule("2","서로 0.5 ATR 안에 있는 후보를 한 구간으로 묶습니다. 구간 폭은 1.5 ATR까지입니다.")
+                    rule("3","2종류 이상의 근거가 겹친 구간만 남깁니다. 한 종류뿐인 선은 그리지 않습니다.")
+                    rule("4","손절선 = 지지 구간 바닥 − 0.5 ATR. 1차 목표 = 기준가 위 가장 가까운 저항 구간의 바닥(없으면 피보나치 확장).")
+                    rule("5","손절·목표는 신호가 나온 날 정해서 고정합니다. 차트의 구간은 오늘 기준으로 다시 계산하므로 목표와 조금 다를 수 있습니다.")
+                }.font(.callout)
+            }.padding(.top,8)
+        }
+    }
+    func rule(_ n:String,_ text:String)->some View {
+        HStack(alignment:.firstTextBaseline,spacing:8) {
+            Text(n).font(.caption.bold()).frame(width:18,height:18).background(Desk.yellow.opacity(0.25),in:Circle())
+            Text(text).fixedSize(horizontal:false,vertical:true)
+        }
     }
 }
 

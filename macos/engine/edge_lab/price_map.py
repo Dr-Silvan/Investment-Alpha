@@ -177,7 +177,7 @@ def zones(levels, atr, merge=MERGE_ATR, max_width=MAX_WIDTH_ATR, min_families=2)
         families = sorted({x[0] for x in g})
         if len(families) >= min_families:
             result.append(dict(bottom=g[0][2], top=g[-1][2], families=families,
-                               sources=[x[1] for x in g]))
+                               sources=[x[1] for x in g], members=[(x[0], x[1], x[2]) for x in g]))
     return result
 
 

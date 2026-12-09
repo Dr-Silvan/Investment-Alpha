@@ -43,6 +43,22 @@ class LiveViewTests(unittest.TestCase):
         stage, plan = app_document(self.view, 'laser', close)
         self.assertEqual((stage['stage'], plan['status']), (0, 'unavailable'))
 
+    def test_chart_bands_are_clusters(self):
+        cut = self.bars[:-220]  # a Swing AVWAP episode at Stage 2 on this date
+        view, close, seen = stage_view(cut), cut[-1]['close'], 0
+        for sid in STRATEGY_OF:
+            stage, _ = app_document(view, sid, close)
+            seen += len(stage['chart']['bands'])
+            chart = stage['chart']
+            self.assertTrue(all(l['kind'] in ('stop', 'trigger', 'entry') for l in chart['levels']))
+            for b in chart['bands']:
+                self.assertIn(b['kind'], ('support', 'target', 'resistance'))
+                self.assertLessEqual(b['low'], b['high'])
+                if b['families']:
+                    self.assertGreaterEqual(len(b['families']), 2)
+                    self.assertTrue(all(b['low'] - 1e-9 <= m['price'] <= b['high'] + 1e-9 for m in b['members']))
+        self.assertGreater(seen, 0)
+
     def test_view_uses_only_supplied_bars(self):
         cut = self.bars[:-300]
         view = stage_view(cut)
