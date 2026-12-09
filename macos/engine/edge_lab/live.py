@@ -431,7 +431,8 @@ def app_document(view, strategy_id, close):
         stage['state'], stage['end_reason'] = 'wait', None
     else:
         stage['state'] = 'ended'
-        stage['end_reason'] = '청산 완료' if row['outcome'] == 'entered' else f"Stage {max(1, row['stage'])}에서 탈락"
+        # The stage it failed to pass: 2 = location/R:R, 3 = no reaction bar, 4 = no breakout or above max entry.
+        stage['end_reason'] = '청산 완료' if row['outcome'] == 'entered' else f"Stage {min(max(row['stage'], 1) + 1, 4)}에서 탈락"
     plan = hold_plan
     if row and row.get('stop') is not None and row.get('t1') is not None and lifecycle == 'Active':
         entry = row['entry'] if row['outcome'] == 'holding' else row['trigger'] if row.get('trigger') else close
