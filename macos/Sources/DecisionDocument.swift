@@ -311,8 +311,12 @@ struct DecisionWorkspace:View {
             v.append(GaugeVote(name:"MACD 교차",detail:m>=s ? "신호선 위":"신호선 아래",side:m>s ? 1:m<s ? -1:0))
         }
         if let d=change("MACD") {v.append(GaugeVote(name:"MACD 방향",detail:trend(d),side:d>0 ? 1:d<0 ? -1:0))}
+        // Money flow: CMF when valid; when the gap policy holds CMF, use OBV instead (OBV is not distorted by gaps).
         if let c=now("CMF"),let d=change("CMF") {
             v.append(GaugeVote(name:"자금 흐름 CMF",detail:String(format:"%+.2f · ",c)+trend(d),side:c>0 && d>=0 ? 1:c<0 && d<=0 ? -1:0))
+        } else if let o=now("OBV"),let e=now("OBV_ema"),let slope=change("OBV_ema") {
+            let side=o>e && slope>0 ? 1:o<e && slope<0 ? -1:0
+            v.append(GaugeVote(name:"자금 흐름 OBV",detail:(o>=e ? "20일 평균 위":"20일 평균 아래")+" · 평균 "+(slope>0 ? "상승":slope<0 ? "하락":"보합"),side:side))
         }
         if let l=latestLow(x),let label=l.label {
             v.append(GaugeVote(name:"가격 구조",detail:label=="HL" ? "저점 높아짐":label=="LL" ? "저점 낮아짐":"저점 확인 중",side:label=="HL" ? 1:label=="LL" ? -1:0))

@@ -43,8 +43,12 @@ def replay(ticker,bars,sessions,metadata,config=Config(),recorded_events=None):
                 if original['trigger']:saved[original['strategy_id']]=original
         sources=[saved.pop(s['strategy_id'],s) for s in sources]+list(saved.values())
         facts={}
-        for name in ('RSI','CMF','Stochastic','D','MACD','MACD_signal'):
+        for name in ('RSI','CMF','Stochastic','D','MACD','MACD_signal','OBV','OBV_ema'):
             window=list(values[name][:i+1])
+            if name in ('OBV','OBV_ema'):
+                # Same validity policy as supplemental OBV: hold when volume is missing in the last 21 bars.
+                for j in range(max(0,i-5),i+1):
+                    if any(bars[k].volume<=0 for k in range(max(0,j-20),j+1)):window[j]=None
             if name=='CMF':
                 # Preserve live CMF gap hold and nonpositive-volume validity policy.
                 for j in range(max(0,i-5),i+1):
