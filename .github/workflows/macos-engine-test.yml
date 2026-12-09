@@ -1,0 +1,50 @@
+name: Mac engine test
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - 'macos/**'
+      - '.github/workflows/macos-engine-test.yml'
+
+jobs:
+  engine-tests:
+    name: Python engine tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: macos/engine
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: macos/engine/requirements-lock.txt
+
+      - name: Install pinned dependencies
+        run: python -m pip install -r requirements-lock.txt
+
+      - name: Run engine tests (offline)
+        run: python -m unittest discover -s tests -v
+
+  swift-typecheck:
+    name: Swift app type-check
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Type-check SwiftUI sources
+        working-directory: macos
+        run: |
+          sources=$(ls Sources/*.swift | grep -v MakeIcon.swift)
+          xcrun swiftc -typecheck -parse-as-library -swift-version 5 \
+            -framework SwiftUI -framework AppKit -framework Security \
+            -framework LocalAuthentication -framework WebKit \
+            $sources
+          xcrun swiftc -typecheck Sources/MakeIcon.swift
