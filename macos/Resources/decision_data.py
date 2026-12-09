@@ -52,6 +52,7 @@ try:
         for doc in [item]+item.get('strategy_documents',[]):
             doc['stage'],doc['plan']=app_document(view,doc['source_strategy']['strategy_id'],bars[-1].close)
         item['stage_v2_stats']=view.get('stats')
+        item['divergences']=view.get('divergences')
     except Exception as e:
         item['stage_v2_error']=f'Stage v2 계산 실패 · {type(e).__name__}: {e}'
     from market_calendar import calendar,DELAY

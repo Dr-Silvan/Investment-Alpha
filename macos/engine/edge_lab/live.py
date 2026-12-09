@@ -180,6 +180,33 @@ def clusters(data, ep, sig):
     return dict(atr=atr, bands=out)
 
 
+def _cmf_held(objs):
+    """Gap policy shared with the alerts: CMF is not read when the last 21 bars hold a price gap or no volume."""
+    tail = objs[-21:]
+    return any(b.volume <= 0 for b in tail) or any(
+        objs[k].low > objs[k - 1].high or objs[k].high < objs[k - 1].low for k in range(max(1, len(objs) - 21), len(objs)))
+
+
+def recent_divergences(data):
+    """Divergences live at the latest bar (same detector and 90-bar window as the Stage v2 score).
+
+    Uses supplemental.divergence: strict 3/3 pivots, confirmed 3 bars after the second pivot,
+    expires ten bars later, voided once price breaks the second pivot. CMF is skipped while
+    the gap policy holds it.
+    """
+    from supplemental import divergence
+    start = max(0, len(data.objs) - 91)
+    window = data.objs[start:]
+    out = []
+    for name in ('RSI', 'Stochastic', 'MACD', 'CMF', 'OBV'):
+        if name == 'CMF' and _cmf_held(data.objs):
+            continue
+        for d in divergence(window, data.s[name][start:]):
+            out.append(dict(indicator=name, vote=d['vote'], first=d['first'], second=d['second'],
+                            confirmed=d['confirmed']))
+    return out
+
+
 def stage_view(bars, market_path=None, with_stats=False):
     """bars: list of dicts (date/open/high/low/close/volume), oldest first.
 
@@ -233,7 +260,8 @@ def stage_view(bars, market_path=None, with_stats=False):
     view = dict(status='valid', session=data.dates[-1], market_known=bool(market), items=items,
                 trend_levels=trend_levels,
                 grade=data.grade(last), score=score, families=families, sessions_since=since,
-                principles=PRINCIPLES, validation=VALIDATION, version=RULES['version'])
+                principles=PRINCIPLES, validation=VALIDATION, version=RULES['version'],
+                divergences=recent_divergences(data))
     if with_stats:
         from .stage_stats import finish, ticker_stats
         view['stats'] = dict(start=data.dates[200], end=data.dates[-1],
