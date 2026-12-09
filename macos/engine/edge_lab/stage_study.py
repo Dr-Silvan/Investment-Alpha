@@ -198,6 +198,16 @@ def main(argv=None):
                                                                       if e['outcome'].startswith('stage2'))))
         entered = [e for e in mine if e['outcome'] == 'entered' and e['ret'] is not None]
         s = summarize(entered, pools, calendar)
+        if s.get('n'):
+            years = defaultdict(list)
+            for e in entered:
+                years[e['entry_session'][:4]].append(e['ret'] - pools[e['ticker']]['random'])
+            s['years'] = {y: float(np.mean(v)) for y, v in sorted(years.items())}
+            positive = sum(v > 0 for v in s['years'].values())
+            s['positive_years'] = f"{positive}/{len(s['years'])}"
+            s['verdict'] = ('sample_too_small' if s['clusters'] < 10 else
+                            'validated' if s['ci_low'] > 0 and positive / len(s['years']) >= 0.6 else
+                            'not_validated')
         report['trades'][strategy] = s
         if strategy != 'ALL' and s.get('n'):
             rows_for_q.append(s)
@@ -249,6 +259,7 @@ def line(name, s):
             f"{s['win_rate'] * 100:.0f}% | {s.get('avg_r', float('nan')):+.2f}R |")
 
 
+VERDICT = dict(validated='검증 통과', not_validated='검증 실패', sample_too_small='표본 부족')
 HEAD = ['| 구분 | 거래 (독립) | 평균 | 기준선 | 초과 | 95% 구간 | 승률 | 평균 R |', '|---|---|---|---|---|---|---|---|']
 
 
@@ -265,7 +276,8 @@ def markdown(r):
                                          for s, f in r['funnel'].items() if s != 'ALL'), '',
           '## Stage 4 진입 거래 (Stage 5 청산)', ''] + HEAD
     for s, t in r['trades'].items():
-        L.append(line(s, t) + (f" q={t['q_value']:.3f}" if 'q_value' in t else ''))
+        L.append(line(s, t) + (f" q={t['q_value']:.3f}" if 'q_value' in t else '')
+                 + (f" · 양(+)인 해 {t['positive_years']} · {VERDICT[t['verdict']]}" if 'verdict' in t else ''))
     L += ['', '청산 사유: ' + '; '.join(f"{s}: " + ', '.join(f'{k} {v}' for k, v in t.get('exits', {}).items())
                                     for s, t in r['trades'].items()), '',
           '## 기다린 값어치 (20일 고정 보유, 종목 평균 대비)', ''] + HEAD
@@ -291,7 +303,7 @@ def markdown(r):
     for s, c in r['grade'].items():
         for k, v in c.items():
             L.append(line(f'{s} · 등급 {k}', v))
-    L += ['', '개발 구간·개발 종목 결과입니다. 탐색용 표(빼보기·계열별)는 판정에 쓰지 않습니다. '
+    L += ['', ('개발 구간·개발 종목 결과입니다.' if r['scope'] == 'development' else '전체 기간·전체 종목 결과입니다.') + '  탐색용 표(빼보기·계열별)는 판정에 쓰지 않습니다. '
           '현재 구성종목 기준이라 생존편향이 남습니다.']
     return '\n'.join(L)
 

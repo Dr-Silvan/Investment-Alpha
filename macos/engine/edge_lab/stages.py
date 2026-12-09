@@ -13,7 +13,9 @@ import math
 from .price_map import TickerMap, zones, containing
 
 RULES = dict(
-    version='stage-v1',
+    version='stage-v2',
+    # stage-v2 (2026-12-09, the one development revision): exit = initial stop or 20 sessions.
+    exit_mode='stop_20d', hold_days=20,
     stop_buffer_atr=0.5, required_rr=2.0,
     reaction_window=10, trigger_window=3,
     reaction_volume=1.2, reaction_close_position=0.6, volume_average=20,
@@ -296,7 +298,10 @@ def run_episode(data, signal, rules=RULES):
 
 
 def manage(data, ep, rules=RULES):
-    """Stage 5: stop, half at T1 then breakeven, rest at T2 or EMA21 close-break, time stops."""
+    """Stage 5. exit_mode 'stop_20d' (stage-v2): initial stop or close of the 20th session.
+    exit_mode 'targets' (stage-v1): half at T1 then breakeven, rest at T2 or EMA21 break, time stops."""
+    if rules.get('exit_mode') == 'stop_20d':
+        return manage_stop_hold(data, ep, rules)
     bars, ema21 = data.bars, data.s['EMA21']
     cost = rules['cost_bps'] / 10000
     entry, stop = ep.entry, ep.stop
@@ -341,6 +346,26 @@ def manage(data, ep, rules=RULES):
             gross = sum(w * p * (1 - cost) for w, p in fills)
             ep.ret = gross / (entry * (1 + cost)) - 1
             ep.r_multiple = (sum(w * p for w, p in fills) - entry) / (entry - ep.stop)
+            return
+    ep.outcome = 'open_at_end'
+
+
+def manage_stop_hold(data, ep, rules=RULES):
+    bars, cost = data.bars, rules['cost_bps'] / 10000
+    e = ep.entry_index
+    for d in range(e, len(bars)):
+        b, held = bars[d], d - e + 1
+        price = None
+        if d > e and b['open'] <= ep.stop:
+            price, ep.exit_reason = b['open'], 'stop'
+        elif b['low'] <= ep.stop:
+            price, ep.exit_reason = ep.stop, 'stop'
+        elif held >= rules['hold_days']:
+            price, ep.exit_reason = b['close'], 'time'
+        if price is not None:
+            ep.exit_session, ep.hold = data.dates[d], held
+            ep.ret = price * (1 - cost) / (ep.entry * (1 + cost)) - 1
+            ep.r_multiple = (price - ep.entry) / (ep.entry - ep.stop)
             return
     ep.outcome = 'open_at_end'
 

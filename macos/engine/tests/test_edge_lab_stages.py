@@ -6,6 +6,8 @@ import numpy as np
 from edge_lab.price_map import TickerMap, pivots, profile, zones
 from edge_lab.stages import Episode, RULES, manage
 
+V1 = dict(RULES, exit_mode='targets')
+
 
 def bars_from(rows, start=date(2020, 1, 1)):
     return [dict(date=(start + timedelta(days=i)).isoformat(), open=o, high=h, low=l, close=c, volume=v)
@@ -94,7 +96,7 @@ class ManageTests(unittest.TestCase):
     def test_stop_wins_when_both_touched_same_day(self):
         data = FakeData([(100, 100, 100, 100, 1), (100, 111, 94, 105, 1)] + [(105, 106, 104, 105, 1)] * 30)
         ep = self.episode(data)
-        manage(data, ep, dict(RULES, cost_bps=0))
+        manage(data, ep, dict(V1, cost_bps=0))
         self.assertEqual(ep.exit_reason, 'stop')
         self.assertAlmostEqual(ep.ret, -0.05)
         self.assertAlmostEqual(ep.r_multiple, -1.0)
@@ -104,7 +106,7 @@ class ManageTests(unittest.TestCase):
                 (108, 108, 99, 100, 1)] + [(100, 101, 99, 100, 1)] * 40
         data = FakeData(rows)
         ep = self.episode(data)
-        manage(data, ep, dict(RULES, cost_bps=0))
+        manage(data, ep, dict(V1, cost_bps=0))
         self.assertEqual(ep.exit_reason, 'breakeven')
         self.assertAlmostEqual(ep.ret, 0.05)
 
@@ -112,13 +114,13 @@ class ManageTests(unittest.TestCase):
         rows = [(100, 100, 100, 100, 1), (100, 101, 99, 100, 1), (90, 91, 89, 90, 1)] + [(90, 91, 89, 90, 1)] * 30
         data = FakeData(rows)
         ep = self.episode(data)
-        manage(data, ep, dict(RULES, cost_bps=0))
+        manage(data, ep, dict(V1, cost_bps=0))
         self.assertAlmostEqual(ep.ret, -0.10)
 
     def test_time_stop_without_t1(self):
         data = FakeData([(100, 100, 100, 100, 1)] + [(100, 101, 99, 101, 1)] * 30)
         ep = self.episode(data)
-        manage(data, ep, dict(RULES, cost_bps=0))
+        manage(data, ep, dict(V1, cost_bps=0))
         self.assertEqual(ep.exit_reason, 'time')
         self.assertEqual(ep.hold, RULES['t1_time_stop'])
 
@@ -128,9 +130,28 @@ class ManageTests(unittest.TestCase):
         ema = [None, 100, 106, 106] + [106] * 40
         data = FakeData(rows, ema)
         ep = self.episode(data)
-        manage(data, ep, dict(RULES, cost_bps=0))
+        manage(data, ep, dict(V1, cost_bps=0))
         self.assertEqual(ep.exit_reason, 'ema21_trail')
         self.assertAlmostEqual(ep.ret, 0.5 * 0.10 + 0.5 * 0.03)
+
+
+class StopHoldTests(unittest.TestCase):
+    def run_rows(self, rows):
+        data = FakeData(rows)
+        ep = Episode('T', 's', 0, data.dates[0], stop=95.0, t1=110.0)
+        ep.entry_index, ep.entry = 1, 100.0
+        manage(data, ep, dict(RULES, cost_bps=0))
+        return ep
+
+    def test_holds_twenty_sessions_through_targets(self):
+        ep = self.run_rows([(100, 100, 100, 100, 1)] + [(100, 120, 99, 101, 1)] * 19 + [(101, 102, 100, 112, 1)] * 5)
+        self.assertEqual((ep.exit_reason, ep.hold), ('time', 20))
+        self.assertAlmostEqual(ep.ret, 0.12)
+
+    def test_stop_exits_early(self):
+        ep = self.run_rows([(100, 100, 100, 100, 1), (100, 101, 99, 100, 1), (98, 99, 94, 96, 1)] + [(96, 97, 95.5, 96, 1)] * 30)
+        self.assertEqual((ep.exit_reason, ep.hold), ('stop', 2))
+        self.assertAlmostEqual(ep.ret, -0.05)
 
 
 if __name__ == '__main__':
