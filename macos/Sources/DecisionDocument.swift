@@ -72,10 +72,13 @@ struct DecisionWorkspace:View {
     @State private var summarizing=false
     @State private var showTable=false
     @State private var cache:[String:DecisionItem]=[:]  // documents already read in this list
-    /// Day's signals plus still-tracked episodes, highest Stage first once the summary is in.
+    /// Today: the latest session's signals plus still-tracked episodes; ended ones from earlier days drop out.
     private var entries:[DeskEntry] {
-        let latest=tracker?.session ?? events.map(\.session).max() ?? ""
-        var list=events.map{DeskEntry(id:$0.id,ticker:$0.ticker,session:$0.session,eventID:$0.id,tracked:false,isNew:$0.session==latest)}
+        let latest=max(tracker?.session ?? "",events.map(\.session).max() ?? "")
+        // '전체 날짜' is today's view: only the latest session's signals plus episodes still tracked.
+        // Older signals whose episode ended drop out; a picked date still shows that day's record.
+        let shown=selectedDate==nil ? events.filter{$0.session==latest}:events
+        var list=shown.map{DeskEntry(id:$0.id,ticker:$0.ticker,session:$0.session,eventID:$0.id,tracked:false,isNew:$0.session==latest)}
         if let t=tracker,selectedDate==nil || selectedDate==t.session {
             let today=Set(list.filter{$0.session==t.session}.map(\.ticker))
             var added=Set<String>()
