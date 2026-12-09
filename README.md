@@ -124,7 +124,7 @@ Portfolio Heat의 현재 평가액 기준 계산과 손절 미등록 위험 분�
 | 재현 실행·테스트 | [`cli.py`](macos/engine/decision_support/cli.py), [`tests/`](macos/engine/tests) |
 | 소스 빌드·설치 검증·백업/복구 | [`build_app.py`](macos/build_app.py), [`update.py`](macos/update.py) |
 
-`Resources/*Lab*`는 기존 연구 도구의 소스입니다. 개인/고정 연구 가격 데이터는 GitHub와 배포 파일에 포함하지 않습니다. 기존 설치본의 해당 데이터는 로컬 업데이트 중 보존됩니다.
+`Resources/StatModelLabV2`가 앱에서 쓰는 유일한 연구 도구입니다. 이전 연구 도구(StrategyLab, SwingLab, OpportunityLab, StatModelLabV1, ValidationLabV1)는 앱에서 쓰이지 않아 삭제했으며 git 기록에 남아 있습니다. 개인/고정 연구 가격 데이터는 GitHub와 배포 파일에 포함하지 않습니다. 업데이트할 때 삭제된 도구의 데이터는 `~/Library/Application Support/PulseDesk/research/lab-data/`로 옮겨 보존합니다.
 
 ## 검증과 제한
 
