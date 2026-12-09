@@ -185,6 +185,7 @@ struct DecisionWorkspace:View {
                                     Text("↗ "+s.success+" · 목표 $"+number(s.target)).foregroundStyle(Desk.green)
                                     Text("↘ "+s.failure+" · 손절 $"+number(s.stop)).foregroundStyle(Desk.red)
                                 } else {Text("시나리오 없음 · "+(x.stage.focus ?? "진행 중인 관찰 회차가 없습니다.")).foregroundStyle(Desk.yellow)}
+                                if let c=x.stage.chart,!(c.bands ?? []).isEmpty {StageBandExplanation(chart:c).font(.callout)}
                             } else {
                                 priceChart(x).frame(height:340)
                                 scenarioExplanation(x)

@@ -64,7 +64,10 @@ private struct StagePerformancePanel:View {
             HStack {Text(title).font(.headline);Spacer();Text("\(c?.n ?? 0)건").font(.caption)}
             Text(period).font(.caption)
             HStack {metric("성공률",pct(c?.win));metric("평균 수익률",pct(c?.mean,signed:true),(c?.mean ?? 0)>=0 ? Desk.green:Desk.red)}
-            if (c?.n ?? 0)==0 {Label("이 단계에 도달한 사례 없음",systemImage:"info.circle").font(.caption)}
+            if (c?.n ?? 0)==0 {
+                Label(stage==current && stage>0 ? "과거엔 이 단계까지 간 적 없음 · 지금 회차가 처음":"이 기간에 이 단계까지 간 사례 없음",systemImage:"info.circle")
+                    .font(.callout).foregroundStyle(Desk.yellow)
+            }
             else if (c?.n ?? 0)<30 {Label("표본 적음 · 30건 미만",systemImage:"info.circle").font(.caption).foregroundStyle(Desk.yellow)}
             if let base,let w=base.win,let win=c?.win {
                 Text("모든 거래일 기준선 성공률 \(pct(w)) 대비 \(String(format:"%+.1f",(win-w)*100))%p").font(.caption)

@@ -107,6 +107,50 @@ def describe(ep, data):
     return text
 
 
+FAMILY_NAME = {'vp': '거래량 분포(VP)', 'fib': '피보나치', 'ema': '이동평균(EMA)', 'swing': '스윙 고저점',
+               'strategy': '전략 기준선'}
+
+
+def _band(zone, kind):
+    members = [dict(family=FAMILY_NAME.get(f, f), name=n, price=p) for f, n, p in zone.get('members', [])]
+    return dict(low=zone['bottom'], high=zone['top'], kind=kind,
+                families=[FAMILY_NAME.get(f, f) for f in zone['families']], members=members)
+
+
+def clusters(data, ep, sig):
+    """Support and resistance clusters at the latest session for the chart and its explanation.
+
+    Same rule as Stage 2: levels from VP, Fibonacci, EMA 21/50/89, swing points and the
+    strategy line, chained within 0.5 ATR, kept when at least two families agree.
+    """
+    from .price_map import zones
+    from .stages import strategy_zone
+    last = len(data.bars) - 1
+    atr = data.atr(last)
+    if atr is None or ep.stop is None:
+        return None
+    sz = strategy_zone(data, sig, ep.signal, data.atr(ep.signal) or atr) if sig else None
+    found = zones(data.map.levels(last, sz['levels'] if sz else ()), atr)
+    close = data.bars[-1]['close']
+    lo, hi = ep.zone_low or ep.stop, ep.zone_high or ep.stop
+    support = [z for z in found if z['bottom'] <= hi + 0.5 * atr and z['top'] >= lo - 0.5 * atr]
+    resist = sorted((z for z in found if z['bottom'] > max(close, hi) and set(z['families']) - {'strategy'}),
+                    key=lambda z: z['bottom'])[:2]
+    out = []
+    if support:
+        z = max(support, key=lambda z: len(z['families']))
+        out.append(_band(z, 'support'))
+    elif ep.zone_low is not None:
+        out.append(dict(low=lo, high=hi, kind='support', families=[], members=[
+            dict(family='Stage 2 지지 구간', name=n, price=None) for n in dict.fromkeys(ep.support_sources or [])]))
+    for k, z in enumerate(resist):
+        out.append(_band(z, 'target' if k == 0 else 'resistance'))
+    if ep.t1 is not None and not any(b['kind'] == 'target' and b['low'] - atr <= ep.t1 <= b['high'] + atr for b in out):
+        out.append(dict(low=ep.t1, high=ep.t1, kind='target', families=[], members=[
+            dict(family='1차 목표(신호일 기준)', name=n, price=ep.t1) for n in dict.fromkeys(ep.target_sources or [])]))
+    return dict(atr=atr, bands=out)
+
+
 def stage_view(bars, market_path=None, with_stats=False):
     """bars: list of dicts (date/open/high/low/close/volume), oldest first.
 
@@ -143,6 +187,7 @@ def stage_view(bars, market_path=None, with_stats=False):
         row['reaction_session'] = data.dates[ep.reaction] if ep.reaction is not None else None
         score, families = data.score(len(bars) - 1)
         row['score'], row['families'] = score, families
+        row['clusters'] = clusters(data, ep, sig)
         if ep.outcome == 'holding':
             row['days_held'] = len(bars) - ep.entry_index
             row['unrealized'] = bars[-1]['close'] / ep.entry - 1
@@ -244,33 +289,27 @@ def _badge(row):
 
 
 def _chart(view, row, active):
-    """Lines, the focus zone and the scenario the app draws over the price chart."""
-    levels = [dict(label=k, price=v, kind='trend') for k, v in (view.get('trend_levels') or {}).items()
-              if v is not None and k != 'EMA50']
-    zone = scenario = None
-    if row:
-        levels += [dict(label=k, price=v, kind='strategy') for k, v in (row.get('reference') or {}).items() if v]
+    """Bands (support / resistance clusters), a few lines and the scenario the app draws."""
+    levels, bands, zone, scenario = [], [], None, None
     if row and active and row.get('stop') is not None:
-        levels += [dict(label='손절', price=row['stop'], kind='stop'),
-                   dict(label='1차 목표', price=row['t1'], kind='target')]
+        levels.append(dict(label='손절', price=row['stop'], kind='stop'))
         if row.get('trigger') is not None:
             levels.append(dict(label='돌파가', price=row['trigger'], kind='trigger'))
         if row['outcome'] == 'holding':
             levels.append(dict(label='진입', price=row['entry'], kind='entry'))
+        bands = (row.get('clusters') or {}).get('bands', [])
         if row.get('zone_low') is not None:
-            zone = dict(low=row['zone_low'], high=row['zone_high'],
-                        label='지지 구간 · ' + ' · '.join(list(dict.fromkeys(row.get('support_sources') or []))[:3]))
+            zone = dict(low=row['zone_low'], high=row['zone_high'], label='지지 구간')
         if row['outcome'] == 'holding':
             scenario = dict(kind='holding', success='1차 목표 도달', failure='손절선 이탈',
                             stop=row['stop'], target=row['t1'], pivot=row['entry'])
         elif row.get('trigger') is not None:
-            scenario = dict(kind='breakout', success=f"{_money(row['trigger'])} 돌파 → 4단계 진입",
-                            failure='반응 실패 · 손절선 아래 종가', stop=row['stop'], target=row['t1'], pivot=row['trigger'])
+            scenario = dict(kind='breakout', success='돌파 → 4단계 진입', failure='반응 실패 · 손절',
+                            stop=row['stop'], target=row['t1'], pivot=row['trigger'])
         else:
-            scenario = dict(kind='reaction', success='지지 성공 · 반응 봉 → 3단계',
-                            failure='지지 실패 · 손절선 아래 종가', stop=row['stop'], target=row['t1'],
-                            pivot=row.get('zone_high') or row['stop'])
-    return dict(levels=levels, zone=zone, scenario=scenario)
+            scenario = dict(kind='reaction', success='지지 성공 → 3단계', failure='지지 실패 · 손절',
+                            stop=row['stop'], target=row['t1'], pivot=row.get('zone_high') or row['stop'])
+    return dict(levels=levels, zone=zone, bands=bands, scenario=scenario)
 
 
 def app_document(view, strategy_id, close):
