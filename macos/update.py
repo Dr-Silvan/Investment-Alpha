@@ -63,7 +63,7 @@ def main():
             subprocess.run(['codesign','--verify','--deep','--strict',str(stage)],check=True)
             APP.rename(old);swapped=True;stage.rename(APP)
             subprocess.run(['codesign','--verify','--deep','--strict',str(APP)],check=True)
-            (backup/'receipt.json').write_text(json.dumps(dict(version='1.2.0-beta',engine_modified=False,database_modified=False,notifications_sent=0,scheduler_modified=False)))
+            (backup/'receipt.json').write_text(json.dumps(dict(version=(PACKAGE/'VERSION').read_text().strip() if (PACKAGE/'VERSION').exists() else 'unknown',engine_modified=False,database_modified=False,notifications_sent=0,scheduler_modified=False)))
         except Exception:
             if swapped and old.exists():
                 if APP.exists():shutil.rmtree(APP)

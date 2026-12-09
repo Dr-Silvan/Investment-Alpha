@@ -1,0 +1,53 @@
+name: Mac release
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build app
+        working-directory: macos
+        run: python3 build_app.py
+
+      - name: Package update zip
+        working-directory: macos
+        run: |
+          version=$(cat VERSION)
+          pkg="build/PulseDesk-${version}-macOS-arm64-update"
+          rm -rf "$pkg" && mkdir -p "$pkg"
+          ditto "build/주식 관측소.app" "$pkg/주식 관측소.app"
+          cp update.py BASELINE.json VERSION RELEASE_NOTES.md 업데이트.command "$pkg/"
+          chmod +x "$pkg/업데이트.command"
+          python3 - "$pkg" <<'PY'
+          import hashlib, json, sys
+          from pathlib import Path
+          pkg = Path(sys.argv[1])
+          names = ['update.py', 'BASELINE.json', 'VERSION', '업데이트.command']
+          (pkg / 'SHA256.json').write_text(json.dumps(
+              {n: hashlib.sha256((pkg / n).read_bytes()).hexdigest() for n in names}, ensure_ascii=False, indent=1))
+          PY
+          (cd "$pkg" && python3 update.py --check)
+          ditto -c -k --keepParent "$pkg" "$pkg.zip"
+          echo "ZIP=macos/$pkg.zip" >> "$GITHUB_ENV"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" "$ZIP" --title "Pulse Desk $VERSION" --notes-file macos/RELEASE_NOTES.md --prerelease
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-zip
+          path: ${{ env.ZIP }}
