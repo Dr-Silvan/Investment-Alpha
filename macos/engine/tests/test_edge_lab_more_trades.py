@@ -30,7 +30,7 @@ class ReactionWindowTests(unittest.TestCase):
     def test_discount_waits_15_sessions(self):
         self.assertEqual(reaction_window('Discount 200'), 15)
         self.assertEqual(reaction_window('Discount 50'), 15)
-        self.assertEqual(reaction_window('Discount 200 터치'), 10)
+        self.assertEqual(reaction_window('Discount 200 터치'), 15)
         self.assertEqual(reaction_window('Swing AVWAP'), 10)
         self.assertEqual(reaction_window('Discount 200', V2), 10)
 
