@@ -92,3 +92,14 @@ python -m edge_lab.stage_study --replay /tmp/replay --market /tmp/spy/SPY.json  
 - `stage_stats.py`: per-stage outcome rates (stage 0 baseline … stage 5 managed result) for
   2/10/20-session holds. The bundled S&P 500 table is `macos/Resources/stage_v2_sp500.json`
   (499 tickers, 2016-12-09 ~ 2026-12-08).
+
+## 새 계획 규칙으로 다시 계산 (`python -m edge_lab.rescore`, 2026-12-10, 연구용)
+
+사용자와 말로 먼저 합의한 규칙만 구현했다. 앱 화면, stage-v2 통계, 기준 엔진 파일은 건드리지 않는다.
+
+- `levels.py`: 근거 엔진. 여러 구간·3가지 스윙 크기의 피보나치, 직전 고점·저점, 저항→지지, 매물대, 차트 패턴, 전략별 가격을 0.5 ATR 두께 이내 구간으로 묶고 근거 수(강도)를 센다.
+- `patterns.py`: 차트 패턴(채널·삼각형·쐐기). 근거로만 쓰고, 합쳐 5번 이상 닿아야 인정한다.
+- `plans.py`: 손절(아래 3 ATR 안, 근거 2개 이상)·목표(위 6 ATR 안, 첫 강한 구간까지) 짝 고르기(손익비 1.5 이상), 진입(장개시 시장가 / 최고 진입가 지정가 1·3일), 종가 손절 → 다음 날 시가 매도, 청산 A(1차 목표 전부)·B(뚫으면 보유)·C(절반).
+- `candidates.py`: 새 후보 4개(POC 재지지, 상대강도 눌림, 52주 신고가 첫 눌림, 실적 갭 AVWAP).
+- 옵션: `--confirm 2`(손절 이틀 확인), `--no-patterns`(패턴 근거 제외 비교), `--only 전략…`.
+- S&P 500은 이미 본 데이터다. 여기서 고른 규칙은 S&P 600에서 한 번만 확인한다.

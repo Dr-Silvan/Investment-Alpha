@@ -8,14 +8,14 @@ stage was reached:
   stage 2  candidates that passed location + R:R, next open after the signal
   stage 3  candidates with a confirmed reaction bar, next open after that bar
   stage 4  entries, from the entry price
-  stage 5  the managed trade (stop or 20 sessions); key 'rule' instead of N
+  stage 5  the managed trade (stage-v3: close stop / T1 / 60 sessions); key 'rule' instead of N
 
 Every episode result (stages 1-5) is also split by the signal-day RSI(14) bucket
 (edge_lab.live.rsi_bucket): by_rsi[strategy][stage][days|'plan'|'rule'][bucket].
 
-Stages 2-4 also get key 'plan': the same entry traded with the episode's own plan,
-exit at whichever comes first of the stop, T1 or the close of the 20th session (stop
-first when both are touched in one bar). Those cells add hit_t1 / hit_stop shares.
+Stages 2-4 also get key 'plan': the same entry traded with the episode's own plan
+(stage-v3: edge_lab.planning, a close below the stop sells at the next open, T1 limit,
+60-session cap; stage-v2: stop / T1 / 20 sessions). Those cells add hit_t1 / hit_stop shares.
 
 Success = return after 10bps per side > 0. Overlapping trades are not removed, so
 these are descriptive rates, not a validation (see edge_lab stage_study for that).
@@ -36,7 +36,7 @@ from .stages import RULES, TickerData, run_episode
 
 HORIZONS = (2, 10, 20)
 STRATEGIES = ('Discount 50', 'Discount 200', 'Discount 50 터치', 'Discount 200 터치', 'Swing AVWAP', 'Harmonics')
-VERSION = 'stage-v2-stats-5'
+VERSION = 'stage-v3-stats-1'
 PLAN_DAYS = 20
 MIN_EXACT = 10  # exact gauge keys with fewer cases are dropped from the bundled file
 
@@ -97,6 +97,16 @@ def plan_trade(bars, entry_index, entry_price, stop, t1, days=PLAN_DAYS, cost_bp
     return None
 
 
+def _trade(bars, e, price, ep, which, rules):
+    """The plan trade: stage-v3 uses the episode's own evidence plan (exit A, 60 sessions),
+    stage-v2 the stop / T1 / 20-session rule."""
+    if rules.get('plan') == 'v3':
+        from .planning import plan_trade as v3_trade
+        p = getattr(ep, which, None)
+        return v3_trade(bars, e, price, p) if p is not None else None
+    return plan_trade(bars, e, price, ep.stop, ep.t1)
+
+
 def ticker_stats(data, signals, start=200, rules=RULES, gauge=False):
     """Raw sums {strategy: {stage: {days|'rule': acc}}} for one ticker (+ '_gauge' split).
 
@@ -146,16 +156,16 @@ def ticker_stats(data, signals, start=200, rules=RULES, gauge=False):
         r3 = ep.reaction
         o3 = bars[r3 + 1]['open'] if r3 is not None and r3 + 1 < len(bars) else None
         if ep.stage >= 2:
-            put(ep.strategy, 2, 'plan', plan_trade(bars, i + 1, nxt, ep.stop, ep.t1), i)
-        if r3 is not None:
-            put(ep.strategy, 3, 'plan', plan_trade(bars, r3 + 1, o3, ep.stop, ep.t1), r3)
+            put(ep.strategy, 2, 'plan', _trade(bars, i + 1, nxt, ep, '_p2', rules), i)
+        if r3 is not None and ep.stage >= 3:
+            put(ep.strategy, 3, 'plan', _trade(bars, r3 + 1, o3, ep, '_p3', rules), r3)
         if ep.entry_session is not None:
-            put(ep.strategy, 4, 'plan', plan_trade(bars, ep.entry_index, ep.entry, ep.stop, ep.t1), ep.entry_index - 1)
+            put(ep.strategy, 4, 'plan', _trade(bars, ep.entry_index, ep.entry, ep, '_p3', rules), ep.entry_index - 1)
         for d in HORIZONS:
             put(ep.strategy, 1, d, hold(bars, i + 1, nxt, d), i)
             if ep.stage >= 2:
                 put(ep.strategy, 2, d, hold(bars, i + 1, nxt, d), i)
-            if ep.reaction is not None:
+            if ep.reaction is not None and ep.stage >= 3:
                 r = ep.reaction
                 put(ep.strategy, 3, d, hold(bars, r + 1, bars[r + 1]['open'] if r + 1 < len(bars) else None, d), r)
             if ep.entry_session is not None:
@@ -186,13 +196,13 @@ def ticker_cases(data, signals, rules=RULES, limit=25, before=5, after=25):
         i = sig['index']
         if ep.entry_session is not None:
             at, e, price = 4, ep.entry_index, ep.entry
-        elif ep.reaction is not None and ep.reaction + 1 < len(bars):
+        elif ep.reaction is not None and ep.stage >= 3 and ep.reaction + 1 < len(bars):
             at, e, price = 3, ep.reaction + 1, bars[ep.reaction + 1]['open']
         elif ep.stage >= 2 and i + 1 < len(bars):
             at, e, price = 2, i + 1, bars[i + 1]['open']
         else:
             at, e, price = None, None, None
-        trade = plan_trade(bars, e, price, ep.stop, ep.t1) if at else None
+        trade = _trade(bars, e, price, ep, '_p2' if at == 2 else '_p3', rules) if at else None
         plain = hold(bars, i + 1, bars[i + 1]['open'], PLAN_DAYS) if i + 1 < len(bars) else None
         lo, hi = max(0, i - before), min(len(bars), i + after + 1)
         r = lambda x: None if x is None else round(x, 4)

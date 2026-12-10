@@ -367,8 +367,8 @@ struct SignalSummaryRow:Decodable,Identifiable {
     /// 0 진입 직전(Stage 3·4) · 1 관찰 중(1·2) · 2 보유 관리(5) · 3 대기(새 신호 대기) · 4 관찰 종료
     var group:Int {priority ?? (active != true ? (end_reason == nil ? 3:4):[3,4].contains(stage ?? 0) ? 0:(stage ?? 0)==5 ? 2:1)}
 }
-/// Stage 3 → 4: the rule buys on the first session (start…until) whose high passes the trigger,
-/// at max(open, trigger), and skips it when that price is above max_entry.
+/// Stage 3 → 4 (stage-v3): an opening reservation on the next session. trigger = max_entry = the cap:
+/// buy at the open when it is at or under the cap, else a limit at the cap for that session only.
 struct EntryWindow:Decodable {
     let trigger:Double;let max_entry:Double;let stop:Double;let target:Double;let rr:Double?
     let sessions_left:Int;let start:String?;let until:String?
@@ -390,7 +390,7 @@ struct EntryWindowCard:View {
             HStack(spacing:8) {
                 Image(systemName:"scope").font(.title3)
                 Text("매수 고려 시점").font(.system(size:18,weight:.bold))
-                Text("남은 \(w.sessions_left)거래일").font(.system(size:12,weight:.bold)).padding(.horizontal,8).padding(.vertical,3)
+                Text("다음 거래일 하루").font(.system(size:12,weight:.bold)).padding(.horizontal,8).padding(.vertical,3)
                     .background(Desk.yellow.opacity(0.18),in:Capsule())
                 Spacer()
             }
@@ -398,25 +398,20 @@ struct EntryWindowCard:View {
                 VStack(alignment:.leading,spacing:2) {
                     Text("언제").font(.caption).foregroundStyle(Desk.muted)
                     Text(w.period).font(.system(size:20,weight:.bold))
-                    Text("정규장 중").font(.caption).foregroundStyle(Desk.muted)
+                    Text("장 시작 예약 매수").font(.caption).foregroundStyle(Desk.muted)
                 }
                 VStack(alignment:.leading,spacing:2) {
-                    Text("돌파가 (이 가격 위로 오르면)").font(.caption).foregroundStyle(Desk.muted)
-                    Text(money(w.trigger)+" ↑").font(.system(size:24,weight:.heavy)).foregroundStyle(Desk.green)
-                    Text("반응 봉 고가").font(.caption).foregroundStyle(Desk.muted)
-                }
-                VStack(alignment:.leading,spacing:2) {
-                    Text("최대 진입가 (넘으면 건너뜀)").font(.caption).foregroundStyle(Desk.muted)
-                    Text(money(w.max_entry)).font(.system(size:20,weight:.bold)).foregroundStyle(Desk.yellow)
-                    Text("추격 금지선").font(.caption).foregroundStyle(Desk.muted)
+                    Text("매수 상한 (이 가격 이하에서만)").font(.caption).foregroundStyle(Desk.muted)
+                    Text(money(w.max_entry)+" ↓").font(.system(size:24,weight:.heavy)).foregroundStyle(Desk.green)
+                    Text("시가가 낮으면 시가, 높으면 지정가").font(.caption).foregroundStyle(Desk.muted)
                 }
                 VStack(alignment:.leading,spacing:2) {
                     Text("손절 · 1차 목표").font(.caption).foregroundStyle(Desk.muted)
                     Text(money(w.stop)+" · "+money(w.target)).font(.system(size:16,weight:.semibold))
-                    Text("손익비 "+(w.rr.map{String(format:"1 : %.1f",$0)} ?? "—")+" (돌파가 기준)").font(.caption).foregroundStyle(Desk.muted)
+                    Text("손익비 "+(w.rr.map{String(format:"1 : %.1f",$0)} ?? "—")+" (상한 기준)").font(.caption).foregroundStyle(Desk.muted)
                 }
             }
-            Text("규칙: 기간 안에 주가가 \(money(w.trigger))를 넘는 첫 거래일에 산다고 봅니다. 장이 \(money(w.max_entry))보다 높게 시작하면(갭 상승) 추격하지 않고, 기간이 지나도록 넘지 못하면 Stage 2로 돌아갑니다. 종가가 \(money(w.stop)) 아래로 마감해도 무효입니다.")
+            Text("규칙: 다음 거래일 장 시작에 예약 매수합니다. 시가가 \(money(w.max_entry)) 이하면 시가에, 더 높으면 \(money(w.max_entry)) 지정가로 그날만 기다립니다. 시가가 손절 \(money(w.stop)) 아래면 건너뜁니다. 산 뒤에는 1차 목표 \(money(w.target)) 지정가 매도, 종가가 손절 아래면 다음 날 시가 매도, 최대 60거래일.")
                 .font(.callout).fixedSize(horizontal:false,vertical:true)
             Text("연구용 규칙 · 주문 기능 없음 · 투자 판단은 직접").font(.caption).foregroundStyle(Desk.muted)
         }.padding(16).frame(maxWidth:.infinity,alignment:.leading)
@@ -494,7 +489,7 @@ struct SignalSummaryTable:View {
             .help(companies.first(where:{$0.ticker==ticker})?.profile.sector ?? "")
     }
     func copy() {
-        let head=["종목","구분","묶음","매수 돌파가","매수 기간","최대 진입가","섹터","전략","Stage","상태","목표까지","손절까지","손익비","성공률 S&P500","평균 S&P500","성공률 종목","평균 종목","보조지표"]
+        let head=["종목","구분","묶음","매수 상한","매수일","최대 진입가","섹터","전략","Stage","상태","목표까지","손절까지","손익비","성공률 S&P500","평균 S&P500","성공률 종목","평균 종목","보조지표"]
         let rows=events.map {e->[String] in
             let r=summary[e.id]
             return [e.ticker,e.isNew ? "NEW":e.tracked ? "추적":"",StageGroup.titles[min(r?.group ?? 4,4)],
@@ -545,8 +540,8 @@ struct SignalSummaryTable:View {
                 }.frame(width:170,alignment:.leading)
                 VStack(alignment:.leading,spacing:3) {
                     if let w=r?.entry_window {
-                        Text("매수 "+String(format:"$%.2f",w.trigger)+" ↑").font(.system(size:15,weight:.heavy)).foregroundStyle(Desk.green)
-                        Text("~"+EntryWindow.day(w.until)+" · 최대 "+String(format:"$%.2f",w.max_entry)).font(.system(size:12,weight:.semibold)).lineLimit(1).minimumScaleFactor(0.8)
+                        Text("매수 ≤ "+String(format:"$%.2f",w.max_entry)).font(.system(size:15,weight:.heavy)).foregroundStyle(Desk.green)
+                        Text(EntryWindow.day(w.start)+" 장 시작 예약").font(.system(size:12,weight:.semibold)).lineLimit(1).minimumScaleFactor(0.8)
                     } else if let h=r?.holding {
                         Text("보유 \(h.held)/\(h.hold_days)거래일").font(.system(size:15,weight:.bold))
                         Text("평가 "+pct(h.unrealized,signed:true)+" · 손절 "+(h.stop.map{String(format:"$%.2f",$0)} ?? "—")).font(.system(size:13,weight:.semibold))
@@ -584,7 +579,7 @@ struct SignalSummaryTable:View {
             }
             HStack(spacing:14) {
                 header("종목 · 섹터",190);header("전략",120);header("Stage",170);header("목표 ▲ · 손절 ▼",150)
-                header("성공률 (20거래일)",180);header("보조지표",120)
+                header("성공률 (계획대로)",180);header("보조지표",120)
             }.padding(.horizontal,14)
             ScrollView {
                 LazyVStack(alignment:.leading,spacing:0) {

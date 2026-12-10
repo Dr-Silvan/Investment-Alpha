@@ -1,4 +1,4 @@
-"""Stage v2 summary for a list of detected signals (one row per signal) for the app's 요약표.
+"""Stage summary for a list of detected signals (one row per signal) for the app's 요약표.
 
 argv: runtime path. stdin: JSON list of {id, ticker, session}. Read-only research display.
 """
@@ -6,7 +6,7 @@ import json, re, sys
 from pathlib import Path
 runtime = Path(sys.argv[1])
 sys.path.insert(0, str(runtime)); sys.path.insert(0, str(Path(__file__).parent / 'DecisionSupport'))
-HOLD_DAYS = 20
+HOLD_DAYS = 60  # stage-v3 cap
 
 
 def priority(stage):
@@ -20,6 +20,11 @@ def pick(stage):
     """Which strategy document stands for the ticker: active ones by urgency, then an ended episode over none."""
     return (priority(stage) if stage['lifecycle'] == 'Active' else 3 if stage.get('state') == 'ended' else 4,
             -stage['stage'], -stage['peak_stage'])
+
+
+def horizon(n):
+    """Stage 5 = the managed trade, 2-4 = the plan traded from that stage (stage-v3 exits), else 20 sessions."""
+    return 'rule' if n == 5 else 'plan' if n in (2, 3, 4) else '20'
 
 
 FAMILY = {'momentum': '모멘텀', 'money_flow': '자금 흐름', 'trend': '추세', 'pattern': '패턴', 'divergence': '다이버전스'}
@@ -55,13 +60,13 @@ def main():
             live = next((r for r in view.get('items', []) if r['strategy'] == name and r['outcome'] == 'holding'), None)
             holding = dict(held=live['days_held'], hold_days=HOLD_DAYS, unrealized=live.get('unrealized'),
                            stop=live.get('stop')) if live and stage['stage'] == 5 else None
-            cell = universe.get(name, {}).get(str(stage['stage']), {}).get('rule' if stage['stage'] == 5 else '20', {})
+            cell = universe.get(name, {}).get(str(stage['stage']), {}).get(horizon(stage['stage']), {})
             expected = risk = None
             if plan['status'] == 'valid' and plan['entry']:
                 expected = plan['target'] / plan['entry'] - 1
                 risk = plan['stop'] / plan['entry'] - 1
             own = ((view.get('stats') or {}).get('stats') or {}).get(name or '', {}).get(str(stage['stage']), {}) \
-                .get('rule' if stage['stage'] == 5 else '20', {})
+                .get(horizon(stage['stage']), {})
             rows.append(dict(id=e['id'], ticker=ticker, session=session, strategy=name, stage=stage['stage'],
                              peak=stage['peak_stage'], badge=stage['badge'], active=stage['lifecycle'] == 'Active',
                              expected=expected, risk=risk, rr=plan.get('rr'), own_win=own.get('win'), own_mean=own.get('mean'), own_n=own.get('n', 0), win=cell.get('win'), mean=cell.get('mean'), n=cell.get('n', 0),

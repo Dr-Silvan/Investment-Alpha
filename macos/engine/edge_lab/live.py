@@ -1,4 +1,4 @@
-"""Stage v2 view for one ticker at its latest session (used by the app's analysis document).
+"""Stage v3 view for one ticker at its latest session (used by the app's analysis document).
 
 Reads only the supplied bars (and an optional SPY history for the Stage 0 grade),
 rebuilds each strategy's latest buy candidate with the production rule modules,
@@ -12,24 +12,43 @@ from pathlib import Path
 from .stages import RULES, TickerData, run_episode
 
 LOOKBACK = RULES['reaction_window'] + RULES['hold_days'] + 5
-VALIDATION = ('S&P 400 중형주 최종 판정(2026-12-09): 검증 통과 전략 없음. '
-              'Discount 200 +3.3%p(95% −0.8~+7.9), Discount 50 +2.3%p, Swing AVWAP +0.8%p. 연구용 참고 정보입니다.')
+VALIDATION = ('S&P 600 소형주 확인(2026-12-10, 같은 종목 무작위 진입 대비): Discount 50 +1.0%p, '
+              'Discount 200 +0.7%p, Swing AVWAP(변동성 3% 이상) +0.7%p, 터치 +0.2~0.4%p. 이미 본 자료로 고른 규칙이라 '
+              '실시간 기록으로 다시 확인해야 합니다. Harmonics는 무작위 이하라 참고 표시만. 연구용 참고 정보입니다.')
 PRINCIPLES = [
     '0 환경: 시장(SPY 200일선·EMA21/50)과 종목 EMA21/50/89 배열로 A·B·C 등급. 막지 않고 비중만 조절',
     '1 신호: Discount 50/200, Swing AVWAP, Harmonics의 매수 후보',
-    '2 자리: 근거 2개 이상이 모인 지지 구간 위, 1차 목표까지 손익비 1.5:1 이상',
-    '3 반응: 10거래일 안에 구간 방어 + 반전 봉 + 거래량 20일 평균 1.2배 이상(역추세형은 RSI 회복, Discount는 박스 상단 회복)',
-    '4 진입: 반응 봉 고가를 3거래일 안에 돌파할 때, 최대 진입가 이하에서만. 넘으면 추격하지 않음',
-    '5 관리: 손절선(지지 구간 바닥 − 0.5×ATR) 또는 20거래일 보유 후 청산',
+    '2 자리: 근거 2개 이상 겹친 손절 구간(0.5~2 ATR 아래)과 첫 강한 목표 구간, 손익비 1.5:1 이상',
+    '3 반응: 10거래일 안에 반전 봉 + 거래량 20일 평균 1.2배 이상(역추세형은 RSI 회복, Discount는 박스 상단 회복). '
+    'Discount는 반응 봉 거래량 1.5배 미만, Swing AVWAP은 ATR이 가격의 3% 이상일 때만',
+    '4 진입: 반응 봉 다음 날 장 시작 예약 매수. 시가가 매수 상한 이하면 시가, 넘으면 상한 지정가(당일만)',
+    '5 관리: 종가가 손절선 아래면 다음 날 시가 매도 · 1차 목표 지정가 전부 매도 · 최대 60거래일',
 ]
 STATUS = {
     'watching': '관찰 중',
     'holding': '보유 중(가상)',
     'entered': '청산 완료',
-    'missed': '놓침 · 최대 진입가 초과',
+    'missed': '놓침 · 매수 상한까지 내려오지 않음',
+    'reaction_fail': '반응 봉 뒤 조건 미달',
     'invalidated': '무효 · 손절선 아래 종가',
-    'expired': '만료 · 10거래일 안에 진입 없음',
+    'expired': '만료 · 10거래일 안에 반응 봉 없음',
 }
+REASON = {
+    'no_stop_zone': '손절 근거 구간 없음(0.5~2 ATR 아래, 근거 2개 이상)',
+    'no_target_zone': '위쪽 목표 구간 없음',
+    'rr_below_1.5': '손익비 1.5 미만',
+    'no_atr': 'ATR 자료 부족',
+    'bad_points': '패턴 꼭짓점 정보 없음',
+    'gap_below_stop': '시가가 손절선 아래(갭하락)',
+    'unfilled': '매수 상한까지 내려오지 않음',
+    'no_data': '다음 거래일 자료 없음',
+    'filter:reaction_volume_max': '반응 봉 거래량이 1.5배 이상(이 전략엔 불리)',
+    'filter:atr_pct_min': '변동성(ATR)이 가격의 3% 미만',
+}
+
+
+def reason_text(code):
+    return REASON.get(code, code) if code else None
 STAGE2 = {
     'rr_below_2': '2단계 탈락 · 손익비 1.5 미만',
     'no_target': '2단계 탈락 · 위쪽 목표 없음',
@@ -106,10 +125,21 @@ def all_signals(data, since=200):
             if r['status'] == 'BUY_CANDIDATE':
                 found.append(dict(strategy='Harmonics', index=i,
                                   prz_low=min(p['prz_low'] for p in r['patterns']),
-                                  prz_high=max(p['prz_high'] for p in r['patterns'])))
+                                  prz_high=max(p['prz_high'] for p in r['patterns']),
+                                  xad=_xad(r['patterns'])))
     except Exception:
         pass
     return sorted(found, key=lambda s: (s['index'], s['strategy']))
+
+
+def _xad(patterns):
+    """X, A and D prices of the highest-scoring pattern (research: textbook Harmonics exits)."""
+    try:
+        best = max(patterns, key=lambda p: p.get('score', 0))
+        pts = {p['label']: p['price'] for p in best['points']}
+        return pts['X'], pts['A'], pts['D']
+    except (KeyError, ValueError, TypeError):
+        return None
 
 
 def latest_signals(data, since):
@@ -122,12 +152,16 @@ def describe(ep, data):
     if ep.outcome.startswith('stage2_fail'):
         return STAGE2.get(ep.outcome.split(':')[1], '2단계 탈락')
     text = STATUS.get(ep.outcome, ep.outcome)
+    if ep.outcome in ('reaction_fail', 'missed') and ep.note:
+        text = f"{text} · {reason_text(ep.note)}"
     if ep.outcome == 'watching':
+        left = ep.signal + RULES['reaction_window'] - (len(data.bars) - 1)
         if ep.trigger is not None:
-            text = f'3단계 · 반응 봉 확인, ${ep.trigger:,.2f} 돌파 시 진입 후보'
-        else:
-            left = ep.signal + RULES['reaction_window'] - (len(data.bars) - 1)
+            text = f'3단계 · 반응 봉 확인, 다음 거래일 장 시작 매수 (상한 ${ep.trigger:,.2f})'
+        elif ep.stop is not None:
             text = f'2단계 · 반응 봉 대기 (남은 {left}거래일)'
+        else:
+            text = f'1단계 · 지금은 자리 미달({reason_text(ep.note)}) · 반응 봉 대기 (남은 {left}거래일)'
     return text
 
 
@@ -151,8 +185,8 @@ def next_sessions(last_date, count):
 
 
 def entry_window(ep, last_date, last_index):
-    """Stage 3 → 4: when and at what price the rule buys. Buy at max(open, trigger) on the first
-    session whose high passes the trigger, until the deadline; skip when that price exceeds max_entry."""
+    """Stage 3 → 4 (stage-v3): the next session's opening reservation. Buy at the open when it is at
+    or under the cap (trigger = max_entry), else a limit at the cap for that session only."""
     left = max(1, ep.deadline - last_index)
     days = next_sessions(last_date, left)
     rr = (ep.t1 - ep.trigger) / (ep.trigger - ep.stop) if ep.trigger > ep.stop else None
@@ -161,7 +195,9 @@ def entry_window(ep, last_date, last_index):
 
 
 FAMILY_NAME = {'vp': '거래량 분포(VP)', 'fib': '피보나치', 'ema': '이동평균(EMA)', 'swing': '스윙 고저점',
-               'strategy': '전략 기준선'}
+               'strategy': '전략 기준선', 'hl': '스윙 고저점', 'flip': '저항→지지 전환', 'pattern': '차트 패턴',
+               'volume': '거래량 돌파', 'avwap': 'AVWAP', 'discount': 'Discount 구간', 'gap': '갭 하락 전 가격',
+               'range': '프리미엄 방향 비율', 'harmonic': 'Harmonics', 'anchor': '신호 기준가'}
 
 
 def _band(zone, kind):
@@ -176,6 +212,12 @@ def clusters(data, ep, sig):
     Same rule as Stage 2: levels from VP, Fibonacci, EMA 21/50/89, swing points and the
     strategy line, chained within 0.5 ATR, kept when at least two families agree.
     """
+    plan = getattr(ep, '_plan', None)
+    if plan is not None:  # stage-v3: the plan's own zones (stop, T1, T2)
+        out = [_band(plan['stop_zone'], 'support'), _band(plan['t1_zone'], 'target')]
+        if plan.get('t2_zone'):
+            out.append(_band(plan['t2_zone'], 'resistance'))
+        return dict(atr=plan['atr'], bands=out)
     from .price_map import zones
     from .stages import strategy_zone
     last = len(data.bars) - 1
@@ -294,7 +336,7 @@ def stage_view(bars, market_path=None, with_stats=False):
     the supplied history (edge_lab.stage_stats), computed from the same signals.
     """
     if len(bars) < 220:
-        return dict(status='missing', reason='Stage v2에 필요한 일봉 220개 미만', items=[],
+        return dict(status='missing', reason='Stage에 필요한 일봉 220개 미만', items=[],
                     principles=PRINCIPLES, validation=VALIDATION, version=RULES['version'])
     market = market_regime_from(market_path) if market_path else None
     data = TickerData('LIVE', bars, market or {})
@@ -316,6 +358,7 @@ def stage_view(bars, market_path=None, with_stats=False):
                         'entry_session', 'entry', 'max_entry', 'exit_session', 'ret', 'hold', 'exit_reason',
                         'trigger', 'support_sources', 'target_sources', 'zone_low', 'zone_high')}
         row['status_text'] = describe(ep, data)
+        row['note'] = reason_text(ep.note)
         sig = signals_by_episode.get(id(ep), {})
         row['reference'] = ({'AVWAP': sig.get('vwap')} if ep.strategy == 'Swing AVWAP' else
                             {f"{ep.strategy} 상단": sig.get('top')} if ep.strategy.startswith('Discount') else
@@ -389,38 +432,47 @@ def _conditions(row, grade, session):
         return c
     sup = _names(row.get('support_sources')) or '지지 구간'
     tgt = _names(row.get('target_sources')) or '저항'
-    c['2'] = dict(status='pass', reason=f"지지 {sup} · 손절 {_money(row['stop'])} · 1차 목표 {_money(row['t1'])}"
-                                         f" ({tgt}) · 손익비 {row['rr']:.2f}")
-    if row.get('reaction_session'):
-        c['3'] = dict(status='pass', reason=f"{row['reaction_session']} 반응 봉 (거래량·종가 위치·회복 조건 충족)")
-    elif out == 'invalidated':
-        c['3'] = dict(status='fail', reason='반응 전에 종가가 손절선 아래로 마감')
+    live = out in ('watching', 'holding')
+    if row.get('stop') is None:
+        c['2'] = dict(status='wait' if live else 'fail',
+                      reason=f"지금은 자리 미달 · {row.get('note') or '근거 구간 없음'} (반응 봉 날 다시 계산)")
+    else:
+        c['2'] = dict(status='pass', reason=f"손절 구간 {sup} → 손절 {_money(row['stop'])} · 1차 목표 {_money(row['t1'])}"
+                                             f" ({tgt}) · 손익비 {row['rr']:.2f}")
+    reacted = row.get('reaction_session')
+    if reacted and out == 'reaction_fail':
+        c['3'] = dict(status='fail', reason=f"{reacted} 반응 봉 · {row.get('note') or '조건 미달'}")
+    elif reacted:
+        c['3'] = dict(status='pass', reason=f"{reacted} 반응 봉 (거래량·종가 위치·회복·전략 제한 충족)")
     elif out == 'expired':
         c['3'] = dict(status='fail', reason='10거래일 안에 반응 봉 없음')
     else:
         c['3'] = dict(status='wait', reason='10거래일 안에 반응 봉 대기')
     if row.get('entry_session'):
-        c['4'] = dict(status='pass', reason=f"{row['entry_session']} 진입 {_money(row['entry'])} (최대 {_money(row['max_entry'])})")
+        c['4'] = dict(status='pass', reason=f"{row['entry_session']} 매수 {_money(row['entry'])} (상한 {_money(row['max_entry'])})")
     elif out == 'missed':
-        c['4'] = dict(status='fail', reason=f"돌파가 최대 진입가 {_money(row['max_entry'])}를 넘어 추격하지 않음")
+        c['4'] = dict(status='fail', reason=f"매수 불발 · {row.get('note') or '상한까지 내려오지 않음'}")
     elif row.get('trigger') is not None:
-        c['4'] = dict(status='wait', reason=f"반응 봉 고가 {_money(row['trigger'])} 돌파 대기 (최대 진입가 {_money(row['max_entry'])})")
-    elif out in ('invalidated', 'expired'):
+        c['4'] = dict(status='wait', reason=f"다음 거래일 장 시작 예약 매수 · 시가 ≤ {_money(row['max_entry'])}면 시가, "
+                                             f"아니면 {_money(row['max_entry'])} 지정가(당일)")
+    elif out in ('expired', 'reaction_fail'):
         c['4'] = dict(status='fail', reason='진입 조건 미성립')
     else:
-        c['4'] = dict(status='wait', reason='반응 봉 확인 후 고가 돌파 시 진입')
+        c['4'] = dict(status='wait', reason='반응 봉 다음 날 장 시작 예약 매수')
+    hold = RULES['hold_days']
     if out == 'holding':
         c['5'] = dict(status='pass', reason=f"보유 {row['days_held']}거래일째 · 평가 {row['unrealized'] * 100:+.1f}% · "
-                                             f"손절 {_money(row['stop'])} 또는 20거래일에 청산")
+                                             f"종가 < {_money(row['stop'])}면 다음 날 시가 매도 · 1차 목표 {_money(row['t1'])} 지정가 · 최대 {hold}거래일")
     elif out == 'entered':
-        why = '손절' if row.get('exit_reason') == 'stop' else '20거래일 보유'
+        why = {'stop': '종가 손절', 't1': '1차 목표', 'time': f'{hold}거래일 만기'}.get(row.get('exit_reason'), row.get('exit_reason'))
         c['5'] = dict(status='pass', reason=f"{row['exit_session']} {why} 청산 · {row['ret'] * 100:+.1f}%")
     else:
-        c['5'] = dict(status='wait', reason='진입 후 손절선 또는 20거래일 보유로 관리')
+        c['5'] = dict(status='wait', reason=f'진입 후 종가 손절(다음 날 시가 매도) · 1차 목표 지정가 · 최대 {hold}거래일')
     return c
 
 
-BADGE = {'invalidated': '구조 무효', 'expired': '관찰 만료', 'missed': '추격 금지', 'entered': '청산 완료'}
+BADGE = {'invalidated': '구조 무효', 'expired': '관찰 만료', 'missed': '매수 불발', 'entered': '청산 완료',
+         'reaction_fail': '조건 미달'}
 
 
 def _badge(row):
@@ -432,7 +484,7 @@ def _badge(row):
     if out == 'holding':
         return '보유 관리'
     if out == 'watching':
-        return '돌파 대기' if row.get('trigger') is not None else '지지 시험'
+        return '매수 예약' if row.get('trigger') is not None else '반응 대기'
     return BADGE.get(out, out)
 
 
@@ -442,7 +494,7 @@ def _chart(view, row, active):
     if row and active and row.get('stop') is not None:
         levels.append(dict(label='손절', price=row['stop'], kind='stop'))
         if row.get('trigger') is not None:
-            levels.append(dict(label='돌파가', price=row['trigger'], kind='trigger'))
+            levels.append(dict(label='매수 상한', price=row['trigger'], kind='trigger'))
         if row['outcome'] == 'holding':
             levels.append(dict(label='진입', price=row['entry'], kind='entry'))
         bands = (row.get('clusters') or {}).get('bands', [])
@@ -453,10 +505,10 @@ def _chart(view, row, active):
             scenario = dict(kind='holding', success='1차 목표 도달', failure='손절선 이탈',
                             stop=row['stop'], target=row['t1'], pivot=row['entry'])
         elif row.get('trigger') is not None:
-            scenario = dict(kind='breakout', success='돌파 → 4단계 진입', failure='반응 실패 · 손절',
+            scenario = dict(kind='breakout', success='다음 날 매수 → 4단계', failure='갭하락 · 손절',
                             stop=row['stop'], target=row['t1'], pivot=row['trigger'])
-        else:
-            scenario = dict(kind='reaction', success='지지 성공 → 3단계', failure='지지 실패 · 손절',
+        elif row.get('stop') is not None:
+            scenario = dict(kind='reaction', success='반응 봉 → 3단계', failure='지지 실패 · 손절',
                             stop=row['stop'], target=row['t1'], pivot=row.get('zone_high') or row['stop'])
     return dict(levels=levels, zone=zone, bands=bands, scenario=scenario, entry_mark=entry_mark)
 
@@ -477,7 +529,7 @@ def app_document(view, strategy_id, close):
     name = STRATEGY_OF.get(strategy_id)
     session = view.get('session')
     grade = view.get('grade', 'B')
-    base = dict(assessment='known', frozen_source=None, history_status='stage-v2', transitions=[],
+    base = dict(assessment='known', frozen_source=None, history_status=RULES['version'], transitions=[],
                 version=RULES['version'], principles=view['principles'], validation=view['validation'],
                 strategy=name, grade=grade, score=view.get('score'), families=view.get('families', []))
     hold_plan = dict(status='unavailable', entry=None, stop=None, target=None, max_entry=None, rr=None,
@@ -486,8 +538,8 @@ def app_document(view, strategy_id, close):
         stage = dict(base, lifecycle='Unobserved', stage=0, peak_stage=0, stage_dwell_sessions=0,
                      contact_session=None, invalidation_price=None, evidence={},
                      current_conditions={'0': dict(status='pass', reason=f'환경 {GRADE_TEXT.get(grade, grade)}'),
-                                         '1': dict(status='fail', reason='Stage v2 매수 신호로 쓰지 않는 전략')},
-                     focus='Stage v2 매수 신호로 쓰지 않는 전략입니다', badge='제외', state='wait', end_reason=None,
+                                         '1': dict(status='fail', reason='Stage 매수 신호로 쓰지 않는 전략')},
+                     focus='Stage 매수 신호로 쓰지 않는 전략입니다', badge='제외', state='wait', end_reason=None,
                      chart=_context_lines(_chart(view, None, False), view, None),
                      summary='다른 전략을 선택해 단계를 확인하세요')
         return stage, hold_plan
@@ -499,7 +551,7 @@ def app_document(view, strategy_id, close):
         row, name = touch, touch['strategy']
         base['strategy'] = name
     cond = _conditions(row, grade, session)
-    if row is None or row['outcome'].startswith('stage2_fail') or row['outcome'] in ('expired', 'missed', 'invalidated', 'entered'):
+    if row is None or row['outcome'].startswith('stage2_fail') or row['outcome'] in ('expired', 'missed', 'invalidated', 'entered', 'reaction_fail'):
         level, peak = 0, 0 if row is None else min(row['stage'] + (row['outcome'] == 'entered'), 5)
         lifecycle = 'Unobserved' if row is None else ('Invalidated' if row['outcome'] == 'invalidated' else 'Expired')
         focus = '새 매수 후보(1단계)를 기다립니다' if row is None else f"최근 회차 종료 · {row['status_text']}"
@@ -509,13 +561,14 @@ def app_document(view, strategy_id, close):
         lifecycle = 'Active'
         focus = row['status_text']
     if row and row['outcome'] == 'holding':
-        focus = f"5단계 · 보유 중 · 손절 {_money(row['stop'])} 아래면 청산, 아니면 20거래일째 청산"
+        focus = (f"5단계 · 보유 중 · 종가가 손절 {_money(row['stop'])} 아래면 다음 날 시가 매도, "
+                 f"1차 목표 {_money(row['t1'])} 지정가, 최대 {RULES['hold_days']}거래일")
     transitions = []
     if row:
         transitions.append(dict(session=row['session'], reason='1단계 매수 후보'))
-        if row['stage'] >= 2 or not row['outcome'].startswith('stage2_fail'):
+        if row.get('stop') is not None:
             transitions.append(dict(session=row['session'], reason='2단계 자리·손익비 통과'))
-        if row.get('reaction_session'):
+        if row.get('reaction_session') and row['outcome'] != 'reaction_fail':
             transitions.append(dict(session=row['reaction_session'], reason='3단계 반응 봉'))
         if row.get('entry_session'):
             transitions.append(dict(session=row['entry_session'], reason='4단계 진입 → 5단계 관리'))
@@ -540,17 +593,18 @@ def app_document(view, strategy_id, close):
     else:
         stage['state'] = 'ended'
         # The stage it failed to pass: 2 = location/R:R, 3 = no reaction bar, 4 = no breakout or above max entry.
-        stage['end_reason'] = '청산 완료' if row['outcome'] == 'entered' else f"Stage {min(max(row['stage'], 1) + 1, 4)}에서 탈락"
+        failed = {'expired': 3, 'reaction_fail': 3, 'missed': 4}.get(row['outcome'], min(max(row['stage'], 1) + 1, 4))
+        stage['end_reason'] = '청산 완료' if row['outcome'] == 'entered' else f"Stage {failed}에서 탈락"
     plan = hold_plan
     if row and row.get('stop') is not None and row.get('t1') is not None and lifecycle == 'Active':
-        entry = row['entry'] if row['outcome'] == 'holding' else row['trigger'] if row.get('trigger') else close
+        entry = row['entry'] if row['outcome'] == 'holding' else row['max_entry'] if row.get('trigger') else close
         rr = (row['t1'] - entry) / (entry - row['stop']) if entry > row['stop'] else None
         ok = entry <= row['max_entry']
         plan = dict(status='valid', entry=entry, stop=row['stop'], target=row['t1'], max_entry=row['max_entry'], rr=rr,
                     entry_quality='rr_satisfied' if ok else 'rr_short',
-                    note='보유 중 진입가' if row['outcome'] == 'holding' else '반응 봉 고가 돌파가' if row.get('trigger') else '현재 종가 기준',
+                    note='보유 중 진입가' if row['outcome'] == 'holding' else '매수 상한(다음 날 시가 또는 지정가)' if row.get('trigger') else '현재 종가 기준',
                     stop_basis=[dict(source=_names(row.get('support_sources')) or '지지 구간',
-                                     price=row['stop'], as_of=row['session'], tier='stage-v2')],
+                                     price=row['stop'], as_of=row['session'], tier=RULES['version'])],
                     target_basis=dict(source=_names(row.get('target_sources')) or '저항',
-                                      price=row['t1'], as_of=row['session'], tier='stage-v2'))
+                                      price=row['t1'], as_of=row['session'], tier=RULES['version']))
     return stage, plan
