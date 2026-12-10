@@ -217,3 +217,21 @@ class StageV3Tests(unittest.TestCase):
                 self.assertLessEqual(ep.entry, ep.max_entry + 1e-9)
                 self.assertEqual(ep.entry_index, ep.reaction + 1)
         self.assertGreater(entered, 0)
+
+
+class EpisodeAndReferenceTests(unittest.TestCase):
+    def test_repeated_candidates_count_once(self):
+        from edge_lab.stage_stats import episodes
+        sigs = [dict(strategy='Discount 50', index=i) for i in (100, 101, 105, 114, 130)] + [dict(strategy='Swing AVWAP', index=101)]
+        kept = [(s['strategy'], s['index']) for s in episodes(sigs)]
+        self.assertEqual(kept, [('Discount 50', 100), ('Swing AVWAP', 101), ('Discount 50', 130)])
+
+    def test_reference_plan_when_stage2_fails(self):
+        b = bars('AVGO')
+        view = stage_view(b)
+        refs = [r for r in view['items'] if r.get('reference_plan')]
+        for r in refs:
+            self.assertLess(r['stop'], r['zone_low'])
+            self.assertLess(r['zone_high'], b[-1]['close'])
+            self.assertGreater(r['t1'], b[-1]['close'])
+            self.assertEqual([x['kind'] for x in r['clusters']['bands']][:2], ['support', 'target'])

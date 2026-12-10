@@ -383,6 +383,16 @@ def stage_view(bars, market_path=None, with_stats=False):
         row['note'] = reason_text(ep.note)
         row['config'] = getattr(ep, '_config', None)
         sig = signals_by_episode.get(id(ep), {})
+        if ep.outcome == 'watching' and ep.stop is None:
+            # Stage 1 without a passing plan: still show support / target / resistance and a reference plan.
+            from .planning import zone_map
+            from .stages import _apply
+            ref = zone_map(data, sig, len(bars) - 1) if sig else None
+            if ref is not None:
+                _apply(ep, ref)
+                row.update(stop=ep.stop, t1=ep.t1, t2=ep.t2, rr=ep.rr, zone_low=ep.zone_low, zone_high=ep.zone_high,
+                           support_sources=ep.support_sources, target_sources=ep.target_sources,
+                           max_entry=(ep.t1 + 1.5 * ep.stop) / 2.5, reference_plan=True)
         row['reference'] = ({'AVWAP': sig.get('vwap')} if ep.strategy == 'Swing AVWAP' else
                             {f"{ep.strategy} 상단": sig.get('top')} if ep.strategy.startswith('Discount') else
                             {'PRZ': sig.get('prz_high')} if ep.strategy == 'Harmonics' else {})
@@ -456,7 +466,10 @@ def _conditions(row, grade, session):
     sup = _names(row.get('support_sources')) or '지지 구간'
     tgt = _names(row.get('target_sources')) or '저항'
     live = out in ('watching', 'holding')
-    if row.get('stop') is None:
+    if row.get('reference_plan'):
+        c['2'] = dict(status='wait', reason=f"참고 계획 · 지지 {sup} → 손절 {_money(row['stop'])} · 1차 목표 {_money(row['t1'])} "
+                                             f"({tgt}) · 손익비 {row['rr']:.2f} · 기준({row.get('note') or '손익비 1.5'}) 미달")
+    elif row.get('stop') is None:
         c['2'] = dict(status='wait' if live else 'fail',
                       reason=f"지금은 자리 미달 · {row.get('note') or '근거 구간 없음'} (반응 봉 날 다시 계산)")
     else:
@@ -515,7 +528,7 @@ def _chart(view, row, active):
     """Bands (support / resistance clusters), a few lines and the scenario the app draws."""
     levels, bands, zone, scenario, entry_mark = [], [], None, None, None
     if row and active and row.get('stop') is not None:
-        levels.append(dict(label='손절', price=row['stop'], kind='stop'))
+        levels.append(dict(label='참고 손절' if row.get('reference_plan') else '손절', price=row['stop'], kind='stop'))
         if row.get('trigger') is not None:
             levels.append(dict(label='매수 상한', price=row['trigger'], kind='trigger'))
         if row['outcome'] == 'holding':
@@ -620,12 +633,15 @@ def app_document(view, strategy_id, close):
         stage['end_reason'] = '청산 완료' if row['outcome'] == 'entered' else f"Stage {failed}에서 탈락"
     plan = hold_plan
     if row and row.get('stop') is not None and row.get('t1') is not None and lifecycle == 'Active':
-        entry = row['entry'] if row['outcome'] == 'holding' else row['max_entry'] if row.get('trigger') else close
+        at_zone = row['outcome'] == 'watching' and not row.get('trigger') and row.get('zone_high') is not None
+        entry = (row['entry'] if row['outcome'] == 'holding' else row['max_entry'] if row.get('trigger')
+                 else min(close, row['zone_high']) if at_zone else close)
         rr = (row['t1'] - entry) / (entry - row['stop']) if entry > row['stop'] else None
-        ok = entry <= row['max_entry']
+        ok = entry <= row['max_entry'] and not row.get('reference_plan')
         plan = dict(status='valid', entry=entry, stop=row['stop'], target=row['t1'], max_entry=row['max_entry'], rr=rr,
                     entry_quality='rr_satisfied' if ok else 'rr_short',
-                    note='보유 중 진입가' if row['outcome'] == 'holding' else '매수 상한(다음 날 시가 또는 지정가)' if row.get('trigger') else '현재 종가 기준',
+                    note=('보유 중 진입가' if row['outcome'] == 'holding' else '매수 상한(다음 날 시가 또는 지정가)' if row.get('trigger')
+                          else ('참고 계획 · ' if row.get('reference_plan') else '') + '지지 구간 상단 지정가' if at_zone else '현재 종가 기준'),
                     stop_basis=[dict(source=_names(row.get('support_sources')) or '지지 구간',
                                      price=row['stop'], as_of=row['session'], tier=RULES['version'])],
                     target_basis=dict(source=_names(row.get('target_sources')) or '저항',

@@ -231,7 +231,8 @@ struct DecisionWorkspace:View {
                                     GeometryReader {g in HStack(spacing:0) {Rectangle().fill(Desk.red).frame(width:g.size.width*(entry-stop)/(target-stop));Rectangle().fill(Desk.green)}}.frame(height:12).cornerRadius(6)
                                 }
                                 HStack {Text("손익비 1 : "+number(x.plan.rr));Spacer();Text("최대 진입가 $"+number(x.plan.max_entry))}
-                                Label(x.plan.entry_quality=="rr_satisfied" ? "손익비 조건 충족":"손익비 부족 · 추격 진입 주의",systemImage:x.plan.entry_quality=="rr_satisfied" ? "checkmark.circle.fill":"exclamationmark.triangle.fill")
+                                if let note=x.plan.note {Text("진입가 기준 · "+note).font(.callout)}
+                                Label(qualityText(x.plan),systemImage:x.plan.entry_quality=="rr_satisfied" ? "checkmark.circle.fill":"exclamationmark.triangle.fill")
                                     .font(.headline)
                                     .foregroundStyle(x.plan.entry_quality=="rr_satisfied" ? Desk.green:Desk.yellow)
                                 Button {planTrade(x)} label:{Label("진입 결정 · 투자 장부에서 계획 만들기",systemImage:"square.and.pencil")}
@@ -305,6 +306,11 @@ struct DecisionWorkspace:View {
         if let v=x.plan.target {payload["target"]=v}
         guard let data=try? JSONSerialization.data(withJSONObject:payload),let json=String(data:data,encoding:.utf8) else {return}
         NotificationCenter.default.post(name:.planTrade,object:json)
+    }
+    private func qualityText(_ p:DecisionPlan)->String {
+        if p.entry_quality=="rr_satisfied" {return "손익비 조건 충족"}
+        if (p.note ?? "").hasPrefix("참고 계획") {return "참고 계획 · 손익비 기준(1.5) 미달"}
+        return "손익비 부족 · 추격 진입 주의"
     }
     private func stale(_ x:DecisionItem)->Bool {x.freshness_note?.contains("갱신 필요") ?? true}
     private func latestLow(_ x:DecisionItem)->DecisionSwing? {x.general_swings.last{$0.kind=="low" && !$0.intrabar_order_unknown}}

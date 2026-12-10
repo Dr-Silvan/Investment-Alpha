@@ -108,6 +108,32 @@ def plan_at(data, sig, d, f=None, window=(plans.STOP_MIN, plans.STOP_MAX), patte
     return plans.make_plan(zl, ref, atr, require, window, (f or {}).get('rr_max'))
 
 
+def zone_map(data, sig, d, patterns=True):
+    """Reference levels at the close of session d even when no plan passes (app display, Stage 1-2):
+    support = the strongest zone with 2+ sources within 3 ATR below (closer wins a tie), target = the
+    first strong zone (3+) within 6 ATR above or else the first valid one, resistance = the next valid
+    zone above the target. Returns a plan-shaped dict (stop = support bottom - 0.25 ATR) or None."""
+    atr = data.atr(d)
+    if not atr:
+        return None
+    extra, _ = extras(context(data), sig, d)
+    zl = cluster(evidence(data, patterns).levels(d, atr, [x for x in extra if x[2]]), atr)
+    ref = data.bars[d]['close']
+    below = [z for z in zl if z['top'] < ref and z['bottom'] >= ref - plans.STOP_ATR * atr and z['strength'] >= 2]
+    above = sorted((z for z in zl if z['bottom'] > ref and z['strength'] >= 2), key=lambda z: z['bottom'])
+    if not below or not above:
+        return None
+    support = max(below, key=lambda z: (z['strength'], z['bottom']))
+    near = [z for z in above if z['bottom'] <= ref + plans.TARGET_ATR * atr]
+    target = next((z for z in near if z['strength'] >= 3), near[0] if near else above[0])
+    later = [z for z in above if z['bottom'] > target['top']]
+    stop = support['bottom'] - plans.BUFFER * atr
+    return dict(stop=stop, stop_zone=support, t1=target['bottom'], t1_zone=target,
+                t2=later[0]['bottom'] if later else None, t2_zone=later[0] if later else None,
+                rr=(target['bottom'] - ref) / (ref - stop), strength=min(support['strength'], target['strength']),
+                atr=atr, ref=ref, reference=True)
+
+
 def plan_trade(bars, e, entry, plan, exit_mode='A'):
     """(ret, gain, draw, how) for the plan bought at `entry` on bar e, or None (history too short)."""
     if plan is None or entry is None or e is None or e >= len(bars) or not entry > plan['stop']:
