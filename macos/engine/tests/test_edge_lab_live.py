@@ -212,7 +212,9 @@ class NativeExitTests(unittest.TestCase):
             self.assertEqual(n.run_exit(bars, 0, 100, stop_close=97)[1], 'stop')
             self.assertAlmostEqual(n.run_exit(bars, 0, 100, stop_close=97)[0], -0.04)
             up = self._bars([(100, 101, 99, 100), (100, 106, 99, 105)] + [(105, 106, 104, 105)] * 70)
-            self.assertEqual(n.run_exit(up, 0, 100, stop_close=97, target=104)[:2], (0.04, 'target'))
+            r = n.run_exit(up, 0, 100, stop_close=97, target=104)
+            self.assertEqual(r[1], 'target')
+            self.assertAlmostEqual(r[0], 0.04)
             flip = n.run_exit(up, 0, 100, flip=lambda d: d == 3)
             self.assertEqual(flip[1:], ('swing_end', 3))
         finally:
