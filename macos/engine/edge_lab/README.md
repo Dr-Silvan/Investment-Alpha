@@ -103,3 +103,12 @@ python -m edge_lab.stage_study --replay /tmp/replay --market /tmp/spy/SPY.json  
 - `candidates.py`: 새 후보 4개(POC 재지지, 상대강도 눌림, 52주 신고가 첫 눌림, 실적 갭 AVWAP).
 - 옵션: `--confirm 2`(손절 이틀 확인), `--no-patterns`(패턴 근거 제외 비교), `--only 전략…`.
 - S&P 500은 이미 본 데이터다. 여기서 고른 규칙은 S&P 600에서 한 번만 확인한다.
+
+## III · 전략 연구 (2026-12-10)
+
+- `operating.py`: 전략별 운영 규칙(토글). 앱의 '이 전략에 적용'이 `engine/data/strategy_rules.json`에 기록하고,
+  live Stage(`stages.run_episode_v3`, live=True)는 신호일에 유효한 규칙을 씁니다. 통계·검증은 늘 기본값.
+- `trade_book.py`: 토글을 모두 끈 과거 거래 + 조건 값 + 36개 계획 조합(손절 창 × 진입 × 청산 × 손절 켬/끔).
+  앱 번들 `Resources/trade_book_sp500.json`, `trade_book_sp600.json`.
+  `python -m edge_lab.trade_book HISTORY --market SPY.json --universe "S&P 500" --out ../Resources/trade_book_sp500.json`
+- `forward.py`: 매일 추적(tracker)마다 감시 종목의 Stage 3 이상 회차를 `engine/data/forward_log.json`에 기록(실전 성적표).

@@ -17,9 +17,9 @@ RULES = dict(
     # plan = edge_lab.planning (evidence zones, stop 0.5-2 ATR, first strong target, R:R >= 1.5),
     # entry = the session after the reaction bar (open if <= max entry, else a 1-day limit there),
     # exit = a close below the stop sells at the next open, T1 limit sells everything, 60-session cap.
+    # Per-strategy limits, entry and exit modes come from edge_lab.operating (defaults, or the
+    # combination applied on the app's III page for signals from that day on).
     version='stage-v3', plan='v3',
-    filters={'Discount 50': dict(reaction_volume_max=1.5), 'Discount 200': dict(reaction_volume_max=1.5),
-             'Swing AVWAP': dict(atr_pct_min=0.03)},
     # stage-v2 (2026-12-09, the one development revision): exit = initial stop or 20 sessions.
     exit_mode='stop_20d', hold_days=60,
     stop_buffer_atr=0.5, required_rr=1.5,  # 2026-12-10: relaxed from 2.0 (user decision)
@@ -33,7 +33,7 @@ RULES = dict(
 # stage-v2.1 as it ran in the app until 2026-12-10 (comparison rows in edge_lab.rescore).
 REVERSAL = ('Discount 50', 'Discount 200', 'Discount 50 터치', 'Discount 200 터치', 'Harmonics')
 TREND = ('Swing AVWAP',)
-V2 = dict(RULES, version='stage-v2.1', plan='v2', hold_days=20, filters={})
+V2 = dict(RULES, version='stage-v2.1', plan='v2', hold_days=20)
 
 
 @dataclass
@@ -272,11 +272,15 @@ def run_episode_v3(data, signal, rules=RULES, live=False):
     planned at the reaction bar, as tested) -> 3 the first reaction bar within 10 sessions, the
     strategy's limits and a plan at its close -> 4 the next session: buy at the open when it is at or
     under the max entry, else a limit there for that session -> 5 exit A."""
-    from . import plans
+    from . import operating, plans
     from .planning import blocked, plan_at
     i, bars = signal['index'], data.bars
     ep = Episode(data.ticker, signal['strategy'], i, data.dates[i], grade=data.grade(i))
-    p2, why2 = plan_at(data, signal, i)
+    cfg = rules.get('config') or (operating.config_at(signal['strategy'], data.dates[i]) if live
+                                  else operating.default(signal['strategy']))
+    ep._config = cfg
+    f, window = operating.limits(cfg)
+    p2, why2 = plan_at(data, signal, i, window=window)
     ep._p2 = p2
     if p2 is not None:
         ep.stage = 2
@@ -294,11 +298,15 @@ def run_episode_v3(data, signal, rules=RULES, live=False):
         if not is_reaction(data, signal, None, d, rsi0, rules):
             continue
         ep.reaction = d
-        f = rules.get('filters', {}).get(signal['strategy'], {})
-        why = blocked(data, signal, d, f) if f else None
+        why = ('filter:grade' if not operating.grade_ok(cfg, ep.grade) else
+               'filter:rsi' if not operating.rsi_ok(cfg, rsi0) else blocked(data, signal, d, f) if f else None)
         p3 = None
         if why is None:
-            p3, why = plan_at(data, signal, d, f)
+            p3, why = plan_at(data, signal, d, f, window=window)
+            if p3 is not None:
+                why = operating.plan_ok(cfg, p3)
+                if why:
+                    p3 = None
         ep._p3 = p3
         if p3 is None:
             ep.outcome, ep.note = 'reaction_fail', why
@@ -307,25 +315,29 @@ def run_episode_v3(data, signal, rules=RULES, live=False):
         _apply(ep, p3)
         ep.note = None
         ep.max_entry = ep.trigger = plans.max_entry(p3)
-        ep.deadline = d + 1
+        days = 3 if cfg['entry'] == 'limit3' else 1
+        ep.deadline = d + days
         if d + 1 >= len(bars):
             ep.outcome = 'watching' if live else 'incomplete'
             return ep
-        got, why = plans.enter(bars, d, p3, 'limit1')
+        got, why = plans.enter(bars, d, p3, cfg['entry'])
         if got is None:
+            if why == 'unfilled' and d + days >= len(bars):  # the limit is still working
+                ep.outcome = 'watching' if live else 'incomplete'
+                return ep
             ep.outcome, ep.note = 'missed', why
             return ep
         e, price = got
         ep.stage = 4
         ep.entry_index, ep.entry_session, ep.entry = e, data.dates[e], price
         ep.outcome = 'entered'
-        manage_v3(data, ep, p3, rules)
+        manage_v3(data, ep, operating.exit_plan(cfg, p3), rules, cfg['exit'])
         if live and ep.outcome == 'open_at_end':
             ep.outcome = 'holding'
         return ep
     if live and last < window_end:
         ep.outcome = 'watching'
-        now, why = plan_at(data, signal, last)  # show today's plan while waiting
+        now, why = plan_at(data, signal, last, window=window)  # show today's plan while waiting
         if now is not None:
             ep.stage = 2
             _apply(ep, now)
@@ -337,19 +349,22 @@ def run_episode_v3(data, signal, rules=RULES, live=False):
     return ep
 
 
-def manage_v3(data, ep, plan, rules=RULES):
+FIRST = {'target': 't1', 'target2': 't2', 'stop': 'stop', 'raised_stop': 'stop', 'runner_sell': 't1', 'time': 'time'}
+
+
+def manage_v3(data, ep, plan, rules=RULES, exit_mode='A'):
     """Exit A: a close below the stop sells at the next open, T1 limit sells everything,
     sell at the close after 60 sessions. Ends 'open_at_end' while the history runs out first."""
     from . import plans
     bars, e = data.bars, ep.entry_index
     room = len(bars) - 1 - e
-    res = plans.simulate(bars, e, ep.entry, plan, 'A', max_hold=min(plans.MAX_HOLD, room))
+    res = plans.simulate(bars, e, ep.entry, plan, exit_mode, max_hold=min(plans.MAX_HOLD, room))
     if res is None or (res['capped'] and room < plans.MAX_HOLD):
         ep.outcome = 'open_at_end'
         return
     x = e + res['held']
     ep.exit_session, ep.hold, ep.ret = data.dates[x], res['held'] + 1, res['ret']
-    ep.exit_reason = {'target': 't1', 'stop': 'stop', 'time': 'time'}.get(res['how'], res['how'])
+    ep.exit_reason = FIRST.get(res['first'], res['first'])
     ep.r_multiple = (ep.ret * ep.entry) / (ep.entry - ep.stop) if ep.entry > ep.stop else None
 
 

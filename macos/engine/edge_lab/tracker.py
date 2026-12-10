@@ -1,4 +1,4 @@
-"""Daily Stage v2 tracking of the watchlist (research display; never changes primary alerts).
+"""Daily Stage tracking of the watchlist (research display; never changes primary alerts).
 
 After each completed session, every watched ticker is run through edge_lab.live.
 Live episodes (stage 2-5, 'watching' / 'holding') are written to
@@ -36,14 +36,16 @@ def snapshot(root, tickers, session):
                 if row['strategy'] not in STRATEGIES:
                     continue
                 live = row['outcome'] in ('watching', 'holding')
-                ended_today = row['outcome'] in ('invalidated', 'expired', 'missed', 'entered') and \
+                ended_today = row['outcome'] in ('invalidated', 'expired', 'missed', 'entered', 'reaction_fail') and \
                     (row.get('exit_session') == session or row['outcome'] != 'entered')
                 items.append(dict(ticker=ticker, strategy=row['strategy'], signal_session=row['session'],
                                   stage=5 if row['outcome'] == 'holding' else row['stage'], outcome=row['outcome'],
                                   live=live, status=row['status_text'], stop=row.get('stop'), t1=row.get('t1'),
                                   trigger=row.get('trigger'), entry=row.get('entry'), ret=row.get('ret'),
                                   unrealized=row.get('unrealized'), score=view.get('score'), grade=view.get('grade'),
-                                  ended_today=ended_today))
+                                  ended_today=ended_today, config=row.get('config'), max_entry=row.get('max_entry'),
+                                  entry_session=row.get('entry_session'), exit_session=row.get('exit_session'),
+                                  exit_reason=row.get('exit_reason')))
         except Exception as e:
             errors[ticker] = f'{type(e).__name__}: {e}'
     return items, errors
@@ -96,7 +98,7 @@ def message(session, changes, tracked):
             lines.append(f"{head} · {STATUS.get(c['outcome'], c['status'])}{extra}")
     if len(changes) > 40:
         lines.append(f'… 외 {len(changes) - 40}건은 앱에서 확인')
-    lines.append('\nStage v2 연구용 규칙 · 검증 통과 전략 없음 · 주문이 아닙니다.')
+    lines.append('\nStage v3 연구용 규칙 · 실시간 기록으로 확인 중 · 주문이 아닙니다.')
     return '\n'.join(lines)
 
 
@@ -108,6 +110,11 @@ def run(root, tickers, session):
     if previous and previous.get('session') == session:
         return previous, previous.get('digest')  # already tracked; delivery dedups by key
     items, errors = snapshot(root, tickers, session)
+    try:
+        from .forward import update
+        update(root, items, session)
+    except Exception as e:  # the forward record never blocks the digest
+        errors['forward_log'] = f'{type(e).__name__}: {e}'
     changes = diff(previous, items, session)
     tracked = {_key(i): i for i in items if i['live']}
     seen = (previous or {}).get('first_seen', {})
