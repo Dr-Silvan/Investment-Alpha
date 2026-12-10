@@ -342,6 +342,10 @@ struct DeskView: View {
         }
         .background{DeskSurface().ignoresSafeArea()}.foregroundStyle(Desk.ink).tint(Desk.green)
         .frame(minWidth:showWatchlist || deskPage != 0 ? 1160:900,minHeight:760)
+        .onReceive(NotificationCenter.default.publisher(for:.planTrade)) {note in
+            guard let json=note.object as? String else {return}
+            deskPage=1;ledgerHost.prefill=json
+        }
         .onAppear {model.start()}
         .overlay {
             if let request=chartRequest {

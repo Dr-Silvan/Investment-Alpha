@@ -2,8 +2,15 @@ import SwiftUI
 import AppKit
 import WebKit
 
+extension Notification.Name {
+    /// Posted by the analysis page's '진입 결정' button; object = JSON text for the Trade planner prefill.
+    static let planTrade=Notification.Name("PulseDesk.planTrade")
+}
+
 @MainActor final class LedgerHost:ObservableObject {
     @Published var url:URL?
+    /// Trade planner prefill (JSON) waiting to be handed to the ledger page.
+    @Published var prefill:String?
     @Published var error=""
     private var process:Process?
     private var timer:Timer?
@@ -32,6 +39,7 @@ import WebKit
 
 struct LedgerWeb:NSViewRepresentable {
     let url:URL
+    var prefill:String?=nil
     func makeCoordinator()->Coordinator {Coordinator()}
     func makeNSView(context:Context)->WKWebView {
         let config=WKWebViewConfiguration();config.websiteDataStore = .nonPersistent()
@@ -39,8 +47,20 @@ struct LedgerWeb:NSViewRepresentable {
         view.navigationDelegate=context.coordinator;view.uiDelegate=context.coordinator
         view.load(URLRequest(url:url));return view
     }
-    func updateNSView(_ view:WKWebView,context:Context) {}
+    func updateNSView(_ view:WKWebView,context:Context) {
+        guard let prefill,prefill != context.coordinator.sent else {return}
+        context.coordinator.sent=prefill;context.coordinator.pending=prefill
+        if !view.isLoading {context.coordinator.deliver(view)}
+    }
     final class Coordinator:NSObject,WKNavigationDelegate,WKUIDelegate {
+        var sent:String?;var pending:String?
+        /// Hand the prefill to the page: kept in window.__pulsePending until the planner module is installed.
+        func deliver(_ view:WKWebView) {
+            guard let json=pending else {return}
+            pending=nil
+            view.evaluateJavaScript("window.__pulsePending=\(json);if(window.PulseDeskPlan)window.PulseDeskPlan(window.__pulsePending);",completionHandler:nil)
+        }
+        func webView(_ webView:WKWebView,didFinish navigation:WKNavigation!) {deliver(webView)}
         func webView(_ webView:WKWebView,decidePolicyFor action:WKNavigationAction,decisionHandler:@escaping(WKNavigationActionPolicy)->Void) {
             guard let url=action.request.url else{decisionHandler(.cancel);return}
             if url.host=="127.0.0.1" {decisionHandler(.allow)}
@@ -70,7 +90,7 @@ struct InvestmentLedger:View {
     var body:some View {
         VStack(spacing:0){
             HStack {Text("II / INVESTMENT LEDGER   투자 장부").font(.system(size:13,weight:.semibold,design:.serif));Spacer();Text("계획 · 보유 · 복기  /  실제 주문 기능 없음").font(.system(size:11)).foregroundStyle(Desk.muted)}.padding(14).background(Desk.sheet)
-            if let url=host.url {LedgerWeb(url:url)}
+            if let url=host.url {LedgerWeb(url:url,prefill:host.prefill)}
             else {VStack(spacing:16){if host.error.isEmpty {ProgressView();Text("투자 장부를 펼치는 중…")} else {Text(host.error).foregroundStyle(Desk.red)}}.frame(maxWidth:.infinity,maxHeight:.infinity).background(Desk.paper)}
         }.clipShape(RoundedRectangle(cornerRadius:8)).padding(.horizontal,22).padding(.bottom,18).onAppear{host.start()}
     }

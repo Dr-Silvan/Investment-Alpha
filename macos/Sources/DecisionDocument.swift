@@ -234,6 +234,9 @@ struct DecisionWorkspace:View {
                                 Label(x.plan.entry_quality=="rr_satisfied" ? "손익비 조건 충족":"손익비 부족 · 추격 진입 주의",systemImage:x.plan.entry_quality=="rr_satisfied" ? "checkmark.circle.fill":"exclamationmark.triangle.fill")
                                     .font(.headline)
                                     .foregroundStyle(x.plan.entry_quality=="rr_satisfied" ? Desk.green:Desk.yellow)
+                                Button {planTrade(x)} label:{Label("진입 결정 · 투자 장부에서 계획 만들기",systemImage:"square.and.pencil")}
+                                    .buttonStyle(.borderedProminent).tint(Desk.green)
+                                    .help("II · 투자 장부의 Trade planner를 열고 종목·진입·손절·목표·전략을 채워 둡니다. 저장은 직접 누릅니다.")
                             } else {
                                 Text("계획 산정 보류").font(.title2).foregroundStyle(Desk.yellow)
                                 Text(stale(x) ? "최신 거래일 자료를 갱신한 뒤 다시 판단합니다.":x.stage.stage==0 ? "활성 관찰 회차가 없습니다. 새로운 관찰 조건을 먼저 확인합니다.":"기존 가격대와 확정 구조로 유효한 진입·손절·목표 조합을 구성하지 못했습니다.")
@@ -293,6 +296,16 @@ struct DecisionWorkspace:View {
     }
     private func metric(_ title:String,_ value:String)->some View {VStack(alignment:.leading,spacing:6){Text(title).font(.system(size:14,weight:.medium));Text(value).font(.system(size:20,weight:.bold))}.frame(maxWidth:.infinity,alignment:.leading)}
     private func location(_ s:String)->String { ["Unobserved":"감지 대기","Approaching":"접근 중","Touched":"접촉 확인","Active":"후속 반전 관찰","Expired":"관찰 만료","Invalidated":"구조 무효화"][s] ?? s }
+    /// '진입 결정': open the ledger's Trade planner prefilled with this plan (nothing is saved automatically).
+    private func planTrade(_ x:DecisionItem) {
+        var payload:[String:Any]=["ticker":x.ticker,"strategy":x.stage.strategy ?? x.source_strategy.name,
+                                  "stage":x.stage.stage,"session":x.session,"nonce":UUID().uuidString]
+        if let v=x.plan.entry {payload["entry"]=v}
+        if let v=x.plan.stop {payload["stop"]=v}
+        if let v=x.plan.target {payload["target"]=v}
+        guard let data=try? JSONSerialization.data(withJSONObject:payload),let json=String(data:data,encoding:.utf8) else {return}
+        NotificationCenter.default.post(name:.planTrade,object:json)
+    }
     private func stale(_ x:DecisionItem)->Bool {x.freshness_note?.contains("갱신 필요") ?? true}
     private func latestLow(_ x:DecisionItem)->DecisionSwing? {x.general_swings.last{$0.kind=="low" && !$0.intrabar_order_unknown}}
     private func latestHigh(_ x:DecisionItem)->DecisionSwing? {x.general_swings.last{$0.kind=="high" && !$0.intrabar_order_unknown && $0.pivot_session < (latestLow(x)?.pivot_session ?? "")}}

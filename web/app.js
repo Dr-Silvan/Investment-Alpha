@@ -30,6 +30,7 @@ await import('/sector-benchmarks.js').then(module=>module.install({viewOverrides
 await import('/exit-quality.js').then(module=>module.install({viewOverrides,$,api,money,toast}));
 await import('/position-management.js').then(module=>module.install({state,viewOverrides,$,api,money,toast,load}));
 await import('/strategy-manager.js').then(module=>module.install({state,viewOverrides,api,load,toast}));
+await import('/planner-prefill.js').then(module=>module.install({state,viewOverrides,switchView,toast,money}));
 await import('/macro-news.js').then(module=>module.install({viewOverrides,api}));
 await import('/day-mode.js').then(module=>module.install({state,api,load,toast,title,money,switchView}));
 const providerSetup=await import('/provider-setup.js').then(module=>module.install({api,toast}));

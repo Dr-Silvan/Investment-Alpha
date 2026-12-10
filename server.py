@@ -1300,6 +1300,13 @@ class Handler(SimpleHTTPRequestHandler):
             concentration_room = max(total_assets * settings["maxPositionPct"] / 100 - float(ticker_value), 0)
             concentration_qty = math.floor(concentration_room / entry)
             quantity = min(risk_qty, cash_qty, concentration_qty)
+            # Optional share count typed in the planner (매수 수량). Only the cash limit is hard;
+            # the planner shows the risk and size so the person decides the rest.
+            requested = math.floor(float(p.get("quantity") or 0))
+            if requested >= 1:
+                if requested > cash_qty:
+                    raise ValueError(f"가용 자산으로 살 수 있는 수량({cash_qty}주)을 넘습니다.")
+                quantity = requested
             if quantity < 1:
                 raise ValueError("가용 자산 또는 단일 종목 50% 한도로 매수 가능한 수량이 없습니다.")
             risk_amount = quantity * distance

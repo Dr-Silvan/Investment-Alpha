@@ -466,6 +466,12 @@ class DatabaseTests(unittest.TestCase):
                     self.assertEqual(trade["entry"], 1.2345)
                     self.assertEqual(trade["stop"], 1.1111)
                     self.assertEqual(trade["target"], 1.5678)
+                    chosen = request("/api/trades", "POST", {
+                        "ticker": "QTY", "entry": 10, "stop": 9, "target": 12,
+                        "riskPct": 1, "accountValue": 50_000, "quantity": "7",
+                    })
+                    self.assertEqual(chosen["quantity"], 7)
+                    self.assertAlmostEqual(chosen["risk_amount"], 7.0)
                     day_trade = request("/api/day-trades", "POST", {
                         "ticker": "MICRO", "tradeDate": "2026-10-20",
                         "entryPrice": 0.1234, "entryQuantity": 10,
