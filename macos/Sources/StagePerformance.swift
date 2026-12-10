@@ -63,7 +63,7 @@ struct StageInformationButtons:View {
             HStack {Text(presentation.target == .company ? "기업 정보":"전략 성과").font(.headline);Spacer();Button {presentation.close()} label:{Image(systemName:"xmark")}.buttonStyle(.plain).accessibilityLabel("닫기")}.padding(14)
             ScrollView {
                 if presentation.target == .company {CompanySignalContent(symbol:symbol,company:company,detailed:presentation.pinned)}
-                else {StagePerformancePanel(symbol:symbol,strategy:strategy,current:stage,ticker:ticker)}
+                else {StagePerformancePanel(symbol:symbol,strategy:strategy,current:stage,ticker:ticker,onPin:{presentation.pinned=true})}
             }.frame(maxHeight:min(650,presentation.availableHeight-50)).fixedSize(horizontal:false,vertical:true)
         }.frame(width:510).background(Desk.sheet).foregroundStyle(Desk.ink)
             .onHover{if $0 {presentation.enterContent()} else {presentation.leave()}}
@@ -78,8 +78,10 @@ private struct StagePerformancePanel:View {
     @AppStorage("perf.withGauge") private var withGauge=false
     @AppStorage("perf.withPlan") private var withPlan=false
     @AppStorage("perf.withRSI") private var withRSI=false
-    init(symbol:String,strategy:String,current:Int,ticker:StageV2Ticker?) {
-        self.symbol=symbol;self.strategy=strategy;self.current=current;self.ticker=ticker;_stage=State(initialValue:current)
+    @State private var showNarrative=false
+    var onPin:()->Void={}
+    init(symbol:String,strategy:String,current:Int,ticker:StageV2Ticker?,onPin:@escaping ()->Void={}) {
+        self.symbol=symbol;self.strategy=strategy;self.current=current;self.ticker=ticker;self.onPin=onPin;_stage=State(initialValue:current)
     }
     static let names=["0 · 환경","1 · 신호","2 · 자리·손익비","3 · 반응 봉","4 · 진입","5 · 관리"]
     static let meaning=[
@@ -200,6 +202,10 @@ private struct StagePerformancePanel:View {
                     .background(Desk.yellow.opacity(0.12),in:RoundedRectangle(cornerRadius:8)).help(Self.meaning[stage])
                 if stage==current {Text("현재 단계").font(.caption).foregroundStyle(Desk.yellow)}
                 else {Button("현재 단계로") {stage=current}.buttonStyle(.borderless).font(.caption)}
+                Spacer()
+                Button {onPin();showNarrative.toggle()} label:{Label("전략 해설",systemImage:"text.bubble")}
+                    .buttonStyle(.borderless).font(.callout.weight(.semibold)).foregroundStyle(Desk.green)
+                    .popover(isPresented:$showNarrative,arrowEdge:.trailing) {NarrativeView(sections:narrative())}
             }
             if stage<5 && !planOn {Picker("보유 기간",selection:$days) {ForEach([2,10,20],id:\.self){Text("\($0)거래일").tag($0)}}.pickerStyle(.segmented)}
             Toggle(isOn:$withPlan) {Text("선착순 결과 · 손절·1차 목표·20일 중 먼저 닿은 것으로 청산").font(.callout.weight(.semibold))}
@@ -354,5 +360,177 @@ private struct StageCaseChart:View {
                 ctx.fill(Path(ellipseIn:CGRect(x:x(i)-4,y:y(xs[i])-4,width:8,height:8)),with:.color(color))
             }
         }
+    }
+}
+
+// MARK: - 전략 해설 (rule-based plain-language reading of the popup; no model, historical only)
+
+struct NarrativeLine:Identifiable {
+    enum Tone {case good,bad,note,plain}
+    let id=UUID();let text:String;let tone:Tone
+    var color:Color {
+        switch tone {
+        case .good: return Desk.green
+        case .bad: return Desk.red
+        case .note: return Desk.yellow
+        case .plain: return Desk.ink
+        }
+    }
+    var icon:String {
+        switch tone {
+        case .good: return "arrow.up.right.circle.fill"
+        case .bad: return "arrow.down.right.circle.fill"
+        case .note: return "exclamationmark.circle.fill"
+        case .plain: return "circle.fill"
+        }
+    }
+}
+struct NarrativeSection:Identifiable {let id=UUID();let title:String;let lines:[NarrativeLine]}
+
+private struct NarrativeView:View {
+    let sections:[NarrativeSection]
+    var body:some View {
+        ScrollView {
+            VStack(alignment:.leading,spacing:14) {
+                Text("전략 해설").font(.headline)
+                ForEach(sections) {s in
+                    VStack(alignment:.leading,spacing:6) {
+                        Text(s.title).font(.subheadline.bold())
+                        ForEach(s.lines) {l in
+                            Label {Text(l.text).fixedSize(horizontal:false,vertical:true)} icon:{Image(systemName:l.icon).foregroundStyle(l.color)}
+                                .font(.callout).foregroundStyle(l.tone == .plain ? Desk.ink:l.color)
+                        }
+                    }
+                }
+                Text("과거 통계이며 투자 권유가 아니에요.").font(.caption)
+            }.padding(16)
+        }.frame(width:420).frame(maxHeight:560).fixedSize(horizontal:false,vertical:true).background(Desk.sheet).foregroundStyle(Desk.ink)
+    }
+}
+
+extension StagePerformancePanel {
+    func p2(_ x:Double)->String {String(format:"%+.2f%%",x*100)}
+    func p0(_ x:Double)->String {String(format:"%.0f%%",x*100)}
+    /// Mean change wording: |Δ| < 0.5%p similar, else better / worse.
+    func compare(_ a:Double,_ b:Double)->(String,NarrativeLine.Tone) {
+        let d=a-b
+        if abs(d)<0.005 {return ("비슷해요",.plain)}
+        return d>0 ? ("좋아요",.good):("나빠요",.bad)
+    }
+    func modeLine(_ c:StageStatCell,_ s:Int,_ plan:Bool)->NarrativeLine {
+        let mean=c.mean ?? 0,tone:NarrativeLine.Tone=mean>=0 ? .good:.bad
+        if plan {
+            let stop=c.hit_stop.map{", 손절에 먼저 걸린 경우 \(p0($0))"} ?? ""
+            return NarrativeLine(text:"손절·1차 목표를 지키면 평균 \(p2(mean))\(stop)예요 (\(c.n)건).",tone:tone)
+        }
+        let k=Int(((c.win ?? 0)*10).rounded())
+        if s==5 {return NarrativeLine(text:"손절 또는 20일 보유로 정리하면 평균 \(p2(mean)), 10번 중 약 \(k)번 이익이었어요 (\(c.n)건).",tone:tone)}
+        return NarrativeLine(text:"\(days)일 보유하면 과거 평균 \(p2(mean)), 10번 중 약 \(k)번 올랐어요 (\(c.n)건).",tone:tone)
+    }
+    /// Pooled cell of gauge 'c:buy-sell' keys with at least minBuy buy votes.
+    func pooledBuy(_ g:StageGaugeTable?,_ s:Int,_ h:String,minBuy:Int)->(n:Int,mean:Double)? {
+        let cells=g?[strategy]?[String(s)]?[h] ?? [:]
+        var n=0,sum=0.0
+        for (k,c) in cells where k.hasPrefix("c:") {
+            let parts=k.dropFirst(2).split(separator:"-")
+            guard let b=parts.first.flatMap({Int($0)}),b>=minBuy,let m=c.mean else {continue}
+            n+=c.n;sum+=m*Double(c.n)
+        }
+        return n>0 ? (n,sum/Double(n)):nil
+    }
+    func narrative()->[NarrativeSection] {
+        guard let u=StageV2Bundle.universe else {return []}
+        var out:[NarrativeSection]=[]
+        let plan=planOn,h=horizon(stage)
+        let base=cell(u.stats,stage)
+        let rsiOn=withRSI && stage>0
+        let matched=withGauge ? gaugeCell(u.by_gauge,stage,30):nil
+        let shown=rsiOn ? rsiCell(u.by_rsi,stage):withGauge ? matched?.cell:base
+        // 1) What the numbers say now.
+        var now:[NarrativeLine]=[]
+        if let b=base,b.n>0 {now.append(modeLine(b,stage,plan))} else {now.append(NarrativeLine(text:"S&P 500에서 이 단계까지 간 기록이 없어요.",tone:.note))}
+        if rsiOn,let r=rsiNow,let bm=base?.mean {
+            if let c=shown,c.n>0,let m=c.mean {
+                let (w,t)=compare(m,bm)
+                now.append(NarrativeLine(text:"지금과 같은 \(Self.rsiText(Self.rsiKey(r))) 구간만 보면 평균 \(p2(m))(\(c.n)건)로 전체(\(p2(bm)))보다 \(w).".replacingOccurrences(of:"보다 비슷해요",with:"와 비슷해요"),tone:t))
+            } else {now.append(NarrativeLine(text:"지금과 같은 RSI 구간의 기록이 없어요.",tone:.note))}
+        }
+        if withGauge,let bm=base?.mean {
+            if let m=matched,let mm=m.cell.mean {
+                let (w,t)=compare(mm,bm)
+                now.append(NarrativeLine(text:"지금과 같은 보조지표 상황만 보면 평균 \(p2(mm))(\(m.cell.n)건)로 전체(\(p2(bm)))보다 \(w).".replacingOccurrences(of:"보다 비슷해요",with:"와 비슷해요"),tone:t))
+            } else {now.append(NarrativeLine(text:"지금과 같은 보조지표 상황의 기록이 없어요.",tone:.note))}
+        }
+        if let c=shown,c.n>0,c.n<30 {now.append(NarrativeLine(text:"건수가 적어(30건 미만) 우연일 수 있어요.",tone:.note))}
+        out.append(NarrativeSection(title:"지금 숫자가 말하는 것",lines:now))
+        // 2) What did better in the past.
+        var past:[NarrativeLine]=[]
+        if (1...3).contains(stage),let cur=base,let cm=cur.mean {
+            var best:(s:Int,c:StageStatCell)?
+            for s in (stage+1)...4 {
+                let key=plan && (2...4).contains(s) ? "plan":String(days)
+                guard let c=u.stats[strategy]?[String(s)]?[key],c.n>=30,let m=c.mean else {continue}
+                if m>=(best?.c.mean ?? -1) {best=(s,c)}
+            }
+            if let b=best,let bm=b.c.mean {
+                let stopBetter=plan ? ((cur.hit_stop ?? 0)-(b.c.hit_stop ?? 0)>=0.10):false
+                if bm-cm>=0.003 || stopBetter {
+                    var t="Stage \(Self.names[b.s])까지 기다렸다면 평균 \(p2(cm)) → \(p2(bm))"
+                    if plan,let a=cur.hit_stop,let z=b.c.hit_stop {t+=", 손절 먼저 \(p0(a)) → \(p0(z))"}
+                    past.append(NarrativeLine(text:t+"였어요.",tone:.good))
+                } else {past.append(NarrativeLine(text:"다음 단계까지 기다려도 과거 결과는 비슷했어요.",tone:.plain))}
+            }
+        }
+        if withGauge,let g=ticker?.gauge {
+            let buy=g.votes.values.filter{$0==1}.count
+            let curKey="c:\(buy)-\(g.votes.values.filter{$0 == -1}.count)"
+            let cur=u.by_gauge?[strategy]?[String(stage)]?[h]?[curKey]
+            if let p=pooledBuy(u.by_gauge,stage,h,minBuy:buy+1),p.n>=30,let cm=cur?.mean,p.mean-cm>=0.003 {
+                past.append(NarrativeLine(text:"보조지표 매수 신호가 \(buy+1)개 이상이었던 경우는 평균 \(p2(p.mean))(\(p.n)건)로, 지금(매수 \(buy)개, \(p2(cm)))보다 좋았어요.",tone:.good))
+            } else if buy==0 {
+                past.append(NarrativeLine(text:"지금은 보조지표 매수 신호가 하나도 없어요. 반등 힘이 아직 확인되지 않은 상태예요.",tone:.note))
+            }
+        }
+        if rsiOn,let r=rsiNow,let cm=shown?.mean {
+            let cells=u.by_rsi?[strategy]?[String(stage)]?[h] ?? [:]
+            let cur=Self.rsiKey(r)
+            var best:(String,StageStatCell)?
+            for (k,c) in cells where k != cur && c.n>=30 {if (c.mean ?? -1)>(best?.1.mean ?? -1) {best=(k,c)}}
+            if let b=best,let m=b.1.mean,m-cm>=0.005 {
+                past.append(NarrativeLine(text:"과거엔 \(Self.rsiText(b.0)) 구간이 평균 \(p2(m))(\(b.1.n)건)로 더 좋았어요.",tone:.good))
+            } else {past.append(NarrativeLine(text:"RSI 구간에 따른 차이는 크지 않았어요.",tone:.plain))}
+        }
+        if !past.isEmpty {out.append(NarrativeSection(title:"과거엔 이랬어요",lines:past))}
+        // 3) Stop line (plan mode only, at most two lines).
+        var stop:[NarrativeLine]=[]
+        if plan,let c=shown,c.n>0 {
+            if let s=c.hit_stop,s>=0.5 {stop.append(NarrativeLine(text:"과거 같은 상황에서는 절반 이상(\(p0(s)))이 손절선에 먼저 닿았어요. 손절선을 특히 눈여겨볼 상황이에요.",tone:.bad))}
+            let hold=withGauge ? gaugeCell(u.by_gauge,stage,30,key:"20")?.cell:u.stats[strategy]?[String(stage)]?["20"]
+            if let m=c.mean,m<0,let hm=hold?.mean,hm>0 {
+                stop.append(NarrativeLine(text:"손절 없이 버텼다면 평균 \(p2(hm))였지만, 중간 흔들림이 커서 손절선에 걸리는 경우가 많았어요(평균 최대 하락 \(p2(hold?.draw ?? 0))).",tone:.note))
+            }
+            if stop.count<2,let t=c.hit_t1,t>=0.5 {stop.append(NarrativeLine(text:"목표에 먼저 닿은 경우가 많았어요(\(p0(t))).",tone:.good))}
+        } else if (2...4).contains(stage) {
+            stop.append(NarrativeLine(text:"'선착순 결과'를 켜면 손절선을 지켰을 때의 결과로 바꿔 볼 수 있어요.",tone:.plain))
+        }
+        if !stop.isEmpty {out.append(NarrativeSection(title:"손절선",lines:Array(stop.prefix(2))))}
+        // 4) This ticker, one or two lines.
+        if let t=ticker {
+            let tc=rsiOn ? rsiCell(t.by_rsi,stage):withGauge ? gaugeCell(t.by_gauge,stage,10)?.cell:cell(t.stats,stage)
+            var lines:[NarrativeLine]=[]
+            if let c=tc,c.n>0,let m=c.mean {
+                lines.append(NarrativeLine(text:"\(symbol)은 같은 조건으로 \(c.n)건, 평균 \(p2(m))였어요.",tone:m>=0 ? .good:.bad))
+                if c.n<10 {lines.append(NarrativeLine(text:"건수가 적어 참고만 하세요.",tone:.note))}
+            } else {lines.append(NarrativeLine(text:"\(symbol)은 같은 조건의 과거 기록이 없어요.",tone:.note))}
+            out.append(NarrativeSection(title:"이 종목",lines:lines))
+        }
+        // 5) Conclusion.
+        if let c=shown,c.n>0,let m=c.mean {
+            let line=c.n<30 ? NarrativeLine(text:"건수가 적어 결론을 내리기 어려워요.",tone:.note)
+                : m>=0 ? NarrativeLine(text:"과거 같은 상황에서는 평균적으로 이익이었어요.",tone:.good)
+                : NarrativeLine(text:"과거 같은 상황에서는 손실이 더 많았어요.",tone:.bad)
+            out.append(NarrativeSection(title:"결론",lines:[line]))
+        }
+        return out
     }
 }
