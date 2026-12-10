@@ -17,6 +17,7 @@ Stages 2-4 also get key 'plan': the same entry traded with the episode's own pla
 (stage-v3: edge_lab.planning, a close below the stop sells at the next open, T1 limit,
 60-session cap; stage-v2: stop / T1 / 20 sessions). Those cells add hit_t1 / hit_stop shares.
 
+Repeated candidates of a strategy within 10 sessions count once (episodes()).
 Success = return after 10bps per side > 0. Overlapping trades are not removed, so
 these are descriptive rates, not a validation (see edge_lab stage_study for that).
 
@@ -36,7 +37,7 @@ from .stages import RULES, TickerData, run_episode
 
 HORIZONS = (2, 10, 20)
 STRATEGIES = ('Discount 50', 'Discount 200', 'Discount 50 터치', 'Discount 200 터치', 'Swing AVWAP', 'Harmonics')
-VERSION = 'stage-v3-stats-1'
+VERSION = 'stage-v3-stats-2'
 PLAN_DAYS = 20
 MIN_EXACT = 10  # exact gauge keys with fewer cases are dropped from the bundled file
 
@@ -107,6 +108,23 @@ def _trade(bars, e, price, ep, which, rules):
     return plan_trade(bars, e, price, ep.stop, ep.t1)
 
 
+EPISODE_GAP = 10  # sessions; the reaction window
+
+
+def episodes(signals, gap=EPISODE_GAP):
+    """One signal per dip: a strategy's candidate within `gap` sessions of its previous one is the
+    same episode (Discount rules repeat the candidate every day inside the zone)."""
+    last, out = {}, []
+    for sig in sorted(signals, key=lambda x: x['index']):
+        s = sig['strategy']
+        if s in last and sig['index'] - last[s] <= gap:
+            last[s] = sig['index']
+            continue
+        last[s] = sig['index']
+        out.append(sig)
+    return out
+
+
 def ticker_stats(data, signals, start=200, rules=RULES, gauge=False):
     """Raw sums {strategy: {stage: {days|'rule': acc}}} for one ticker (+ '_gauge' split).
 
@@ -145,7 +163,7 @@ def ticker_stats(data, signals, start=200, rules=RULES, gauge=False):
                 put(s, 0, d, r)
             if gauge == 'full':  # every-day baseline split: costly, universe runs only
                 put(None, 0, d, r, i, all_strategies=True)
-    for sig in signals:
+    for sig in episodes(signals):
         ep = run_episode(data, sig, rules)
         if ep.outcome == 'incomplete':
             continue
@@ -189,7 +207,7 @@ def ticker_cases(data, signals, rules=RULES, limit=25, before=5, after=25):
     trade from the furthest entry reached (4: actual entry, 3: after the reaction bar,
     2: after the signal) and a short close path (dates/closes) for a mini chart."""
     bars, out = data.bars, []
-    for sig in signals:
+    for sig in episodes(signals):
         ep = run_episode(data, sig, rules)
         if ep.outcome == 'incomplete':
             continue
