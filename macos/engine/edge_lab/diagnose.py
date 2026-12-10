@@ -161,13 +161,20 @@ def main(argv=None):
     ap.add_argument('--market')
     ap.add_argument('--out', required=True)
     ap.add_argument('--workers', type=int, default=4)
+    ap.add_argument('--tickers', help='only these tickers (file: one per line or a Symbol CSV); '
+                    'the RS percentile still ranks against every history file')
     ap.add_argument('--only', nargs='*', default=list(DEFAULT))
     ap.add_argument('--filters', action='store_true')
     a = ap.parse_args(argv)
     market = market_regime_from(a.market) if a.market else {}
-    files = sorted(p for p in Path(a.history).glob('*.json') if p.stem.isupper() and p.stem != 'SPY')
+    files = all_files = sorted(p for p in Path(a.history).glob('*.json') if p.stem.isupper() and p.stem != 'SPY')
+    if a.tickers:
+        from .universe import read_tickers
+        keep = set(read_tickers(a.tickers))
+        files = [p for p in files if p.stem in keep]
+        print(f'{len(files)} of {len(keep)} listed tickers have history')
     closes = {}
-    for p in files:
+    for p in all_files:
         try:
             closes[p.stem] = [(b['date'], b['close']) for b in json.loads(p.read_text())['bars']]
         except Exception:
