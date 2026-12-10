@@ -118,7 +118,11 @@ def insider_purchases(year, quarter, cache):
     name = f'{year}q{quarter}_form345.zip'
     p = Path(cache) / name
     if not p.exists():
-        raw = get(f'https://www.sec.gov/files/structureddata/data/insider-transactions-data-sets/{name}')
+        raw = None
+        for folder in ('structureddata', 'datastandardsinnovation'):  # SEC moved newer quarters (2026q2+)
+            raw = get(f'https://www.sec.gov/files/{folder}/data/insider-transactions-data-sets/{name}')
+            if raw is not None:
+                break
         if raw is None:
             return []
         p.write_bytes(raw)
