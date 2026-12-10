@@ -51,7 +51,8 @@ def cik_map(cache):
 
 
 def _filings(block):
-    keys = ('form', 'filingDate', 'acceptanceDateTime', 'items', 'reportDate')
+    keys = ('form', 'filingDate', 'acceptanceDateTime', 'items', 'reportDate', 'accessionNumber',
+            'primaryDocument')
     n = len(block['form'])
     return [dict(zip(keys, (block.get(k, [''] * n)[i] for k in keys))) for i in range(n)]
 
@@ -153,9 +154,64 @@ def insider_purchases(year, quarter, cache):
     return out
 
 
+WORD = None
+STOP = set('''about above after again against all also among and any are because been before being below
+between both but can could did does doing down during each either else ever every few for from
+further had has have having her here hers herself him himself his how however into its itself just
+may might more most must not now off once only other our ours ourselves out over own same shall she
+should since some such than that the their theirs them themselves then there these they this those
+through thus too under until upon very was were what when where whether which while who whom whose
+why will with within without would yet you your yours yourself yourselves per one two three including
+include includes included such its company inc corporation fiscal year years form item part page table
+contents annual report'''.split())
+
+
+def words(raw):
+    """Lower-case alphabetic word counts of an HTML or text filing."""
+    import html
+    import re
+    from collections import Counter
+    global WORD
+    if WORD is None:
+        WORD = re.compile(r'[a-z]{3,}')
+    text = raw.decode('utf-8', errors='ignore')
+    text = re.sub(r'(?is)<(script|style).*?</\1>', ' ', text)
+    text = re.sub(r'(?s)<[^>]+>', ' ', text)
+    text = html.unescape(text).lower()
+    return Counter(w for w in WORD.findall(text) if w not in STOP)
+
+
+def cosine(a, b):
+    import math
+    common = set(a) & set(b)
+    num = sum(a[w] * b[w] for w in common)
+    den = math.sqrt(sum(v * v for v in a.values())) * math.sqrt(sum(v * v for v in b.values()))
+    return num / den if den else float('nan')
+
+
+def tenk_similarity(cik):
+    """[(filed, accepted, similarity to previous 10-K, words, prev_words)] for one company."""
+    docs = sorted((f for f in submissions(cik) if f['form'] == '10-K' and f.get('primaryDocument')),
+                  key=lambda f: f['filingDate'])
+    out, prev = [], None
+    for f in docs:
+        acc = f['accessionNumber'].replace('-', '')
+        raw = get(f'https://www.sec.gov/Archives/edgar/data/{cik}/{acc}/{f["primaryDocument"]}')
+        if not raw:
+            continue
+        wc = words(raw)
+        n = sum(wc.values())
+        if n < 2000:  # cover page / exhibit-only filings
+            continue
+        if prev is not None:
+            out.append((f['filingDate'], f['acceptanceDateTime'], cosine(wc, prev[0]), n, prev[1]))
+        prev = (wc, n)
+    return out
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument('what', choices=['earnings', 'facts', 'insiders'])
+    p.add_argument('what', choices=['earnings', 'facts', 'insiders', 'tenk'])
     p.add_argument('--tickers', type=Path)
     p.add_argument('--out', required=True, type=Path)
     p.add_argument('--start', type=int, default=2006)
@@ -184,20 +240,25 @@ def main(argv=None):
     with open(path, 'a', newline='') as f:
         w = csv.writer(f)
         if new:
-            w.writerow(['ticker', 'cik', 'filed', 'accepted'] if a.what == 'earnings'
-                       else ['ticker', 'cik', 'item', 'period_end', 'value', 'filed', 'tag'])
+            w.writerow({'earnings': ['ticker', 'cik', 'filed', 'accepted'],
+                        'facts': ['ticker', 'cik', 'item', 'period_end', 'value', 'filed', 'tag'],
+                        'tenk': ['ticker', 'cik', 'filed', 'accepted', 'similarity', 'words', 'prev_words']}[a.what])
         for n, t in enumerate(tickers, 1):
             if t in done:
                 continue
             cik = ciks.get(t)
             if cik is None:
-                w.writerow([t, '', '', ''] if a.what == 'earnings' else [t, '', '', '', '', '', ''])
+                w.writerow([t] + [''] * {'earnings': 3, 'facts': 6, 'tenk': 6}[a.what])
                 continue
             try:
                 if a.what == 'earnings':
                     rows = earnings_dates(submissions(cik)) or [('', '')]
                     for d, acc in rows:
                         w.writerow([t, cik, d, acc])
+                elif a.what == 'tenk':
+                    rows = tenk_similarity(cik) or [('', '', '', '', '')]
+                    for r in rows:
+                        w.writerow([t, cik, *r])
                 else:
                     rows = quarterly_facts(cik) or [('', '', '', '', '')]
                     for r in rows:
