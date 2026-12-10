@@ -13,7 +13,7 @@ stage was reached:
 Every episode result (stages 1-5) is also split by the signal-day RSI(14) bucket
 (edge_lab.live.rsi_bucket): by_rsi[strategy][stage][days|'plan'|'rule'][bucket].
 
-Stages 2-4 also get key 'plan': the same entry traded with the episode's own plan
+Stages 1-4 also get key 'plan' (Stage 1: the signal-close plan or the reference plan, edge_lab.planning.zone_map): the same entry traded with the episode's own plan
 (stage-v3: edge_lab.planning, a close below the stop sells at the next open, T1 limit,
 60-session cap; stage-v2: stop / T1 / 20 sessions). Those cells add hit_t1 / hit_stop shares.
 
@@ -38,7 +38,7 @@ from .stages import RULES, TickerData, run_episode
 
 HORIZONS = (2, 10, 20)
 STRATEGIES = ('Discount 50', 'Discount 200', 'Discount 50 터치', 'Discount 200 터치', 'Swing AVWAP', 'Harmonics')
-VERSION = 'stage-v3-stats-3'
+VERSION = 'stage-v3-stats-4'
 PLAN_DAYS = 20
 MIN_EXACT = 10  # exact gauge keys with fewer cases are dropped from the bundled file
 
@@ -190,6 +190,10 @@ def ticker_stats(data, signals, start=200, rules=RULES, gauge=False):
         nxt = bars[i + 1]['open'] if i + 1 < len(bars) else None
         r3 = ep.reaction
         o3 = bars[r3 + 1]['open'] if r3 is not None and r3 + 1 < len(bars) else None
+        if rules.get('plan') == 'v3':  # Stage 1: the plan at the signal close, or the reference plan
+            from .planning import plan_trade as v3_trade, zone_map
+            p1 = getattr(ep, '_p2', None) or zone_map(data, sig, i)
+            put(ep.strategy, 1, 'plan', v3_trade(bars, i + 1, nxt, p1) if p1 and nxt else None, i)
         if ep.stage >= 2:
             put(ep.strategy, 2, 'plan', _trade(bars, i + 1, nxt, ep, '_p2', rules), i)
         if r3 is not None and ep.stage >= 3:
