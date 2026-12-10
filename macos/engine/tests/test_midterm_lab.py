@@ -1,0 +1,86 @@
+import unittest
+
+import numpy as np
+import pandas as pd
+
+from edge_lab.midterm import lab, portfolio
+from edge_lab.midterm.membership import Membership, intervals
+from edge_lab.midterm.panel import Panel
+
+
+def synthetic(n=800, m=40, seed=0):
+    rng = np.random.default_rng(seed)
+    dates = pd.bdate_range('2005-01-03', periods=n)
+    ret = rng.normal(0.0003, 0.02, (n, m))
+    close = 50 * np.exp(np.cumsum(ret, axis=0))
+    open_ = close * np.exp(rng.normal(0, 0.003, (n, m)))
+    spy_c = 100 * np.exp(np.cumsum(rng.normal(0.0003, 0.01, n)))
+    spy = pd.DataFrame({'open': spy_c, 'close': spy_c, 'adjclose': spy_c}, index=dates)
+    return Panel(dates, [f'T{j}' for j in range(m)], close, open_, close * 1.01, close * 0.99,
+                 np.full((n, m), 1e6), np.ones((n, m), bool), ['XLK'] * m, spy)
+
+
+class LabTests(unittest.TestCase):
+    def test_forward_return_uses_next_open_and_costs(self):
+        p = synthetic()
+        R = lab.forward_returns(p, 5, cost=0.001)
+        expect = p.open[11, 3] / p.open[6, 3] * 0.999 / 1.001 - 1
+        self.assertAlmostEqual(R[5, 3], expect)
+        self.assertTrue(np.isnan(R[-3, 0]))
+
+    def test_planted_signal_is_found(self):  # roadmap E1
+        p = synthetic()
+        H = 21
+        R = lab.forward_returns(p, H)
+        ii, jj = np.nonzero(R[:-H - 1] > 0.08)  # look-ahead on purpose
+        r = lab.study(p, (ii, jj), H, (0, len(p.dates) - H - 2), R=R)
+        self.assertGreater(r.t_stock, 3)
+        self.assertGreater(r.excess_stock, 0.05)
+
+    def test_random_signal_is_not_significant(self):  # roadmap E2
+        p = synthetic()
+        H = 21
+        R = lab.forward_returns(p, H)
+        w = (0, len(p.dates) - H - 2)
+        ts = [lab.study(p, lab.random_events(p, w, 2, s), H, w, R=R).t_stock for s in range(20)]
+        self.assertLessEqual(np.mean(np.abs(ts) > 2), 0.15)
+
+    def test_delisting_rules(self):
+        p = synthetic()
+        p.close[300:, 0] = np.nan
+        p.open[300:, 0] = np.nan
+        base = lab.forward_returns(p, 21, cost=0, delist='cash')[290, 0]
+        worst = lab.forward_returns(p, 21, cost=0, delist='minus100')[290, 0]
+        self.assertAlmostEqual(base, p.close[299, 0] / p.open[291, 0] - 1)
+        self.assertAlmostEqual(worst, -1.0)
+
+
+class PortfolioTests(unittest.TestCase):
+    def test_slots_and_hold(self):
+        p = synthetic()
+        signals = {i: [(j, float(j)) for j in range(10)] for i in range(0, 600, 5)}
+        eq, trades = portfolio.simulate(p, signals, (0, 600), slots=5, hold=21, sector_cap=0)
+        self.assertTrue(len(trades) > 0)
+        held = trades.assign(days=(pd.to_datetime(trades.exit) - pd.to_datetime(trades.entry)).dt.days)
+        self.assertTrue((held.days <= 32).all())
+        self.assertGreater(eq.iloc[-1], 0)
+
+    def test_sector_cap(self):
+        p = synthetic()
+        signals = {10: [(j, float(j)) for j in range(10)]}
+        eq, trades = portfolio.simulate(p, signals, (0, 200), slots=5, hold=21, sector_cap=2)
+        self.assertEqual(len(trades), 2)
+
+
+class MembershipTests(unittest.TestCase):
+    def test_spans_and_lookup(self):
+        rows = [('2005-01-01', frozenset('AB')), ('2006-01-01', frozenset('BC'))]
+        self.assertEqual(intervals(rows, '2007-01-01'),
+                         [('A', '2005-01-01', '2006-01-01'), ('B', '2005-01-01', None), ('C', '2006-01-01', None)])
+        m = Membership(rows)
+        self.assertEqual(m.on('2005-06-01'), frozenset('AB'))
+        self.assertEqual(m.on('2004-06-01'), frozenset())
+
+
+if __name__ == '__main__':
+    unittest.main()
