@@ -40,6 +40,30 @@ def candidate(name, P, w):
             ev = {i + 3: v for i, v in ev.items()}
             exits = {(s + 3, j): x for (s, j), x in exits.items()}
         return ev, (42 if name == 'S2-V3' else 63), signals.s2_exit(exits)
+    if base in ('K1', 'K2', 'K3', 'K4'):
+        ev, hold, _ = candidate('S3', P, w)
+        c = P.close
+        if base == 'K1':
+            ev = {i: v for i, v in ev.items() if not below_200(P, i) and not high_vol(P, i)}
+        elif base == 'K2':
+            earn = signals.earnings_rows(P, DATA / 'sec' / 'earnings.csv')
+            spy = P.spy['adjclose'].values
+            def ear_ok(i, j):
+                days = [t0 for t0 in earn.get(j, []) if i - 63 <= t0 + 1 <= i]
+                if not days:
+                    return False
+                t0 = days[-1]
+                return c[t0 + 1, j] / c[t0 - 2, j] - 1 - (spy[t0 + 1] / spy[t0 - 2] - 1) > 0
+            ev = {i: [(j, s) for j, s in v if ear_ok(i, j)] for i, v in ev.items()}
+        elif base == 'K3':
+            s50 = signals._sma(c, 50)
+            ev = {i: [(j, s) for j, s in v if c[i, j] > s50[i, j]] for i, v in ev.items()}
+        elif base == 'K4':
+            sim = signals.tenk_rank(P, DATA / 'sec' / 'tenk.csv')
+            ev = {i: [(j, s) for j, s in v if sim(i, j) >= 0.5] for i, v in ev.items()}
+        return {i: v for i, v in ev.items() if v}, hold, None
+    if base == 'S5':
+        return signals.s5(P, i0, i1, DATA / 'sec' / 'tenk.csv'), 63, None
     if base == 'S4':
         ev, s20 = signals.s4(P, i0, i1)
         return ev, 63, signals.s4_exit(P, s20)
@@ -64,6 +88,14 @@ def candidate(name, P, w):
         ev, s50 = signals.c0(P, i0, i1)
         return ev, 63, signals.c0_exit(P, s50)
     raise SystemExit(f'unknown candidate {name}')
+
+
+def high_vol(P, i):
+    r = np.diff(np.log(P.spy['adjclose'].values[:i + 1]))
+    if len(r) < 400:
+        return False
+    vol = np.array([r[k - 126:k].std() for k in range(126, len(r) + 1, 5)])
+    return vol[-1] >= np.quantile(vol, 0.8)
 
 
 def below_200(P, i):
@@ -184,7 +216,8 @@ def main(argv=None):
     DATA = Path(x.data_root)
     P = panel_mod.load(x.panel, x.etf)
     res = evaluate(x.candidate, P, x.window, x.data)
-    card = Path(x.records) / 'cards' / f"{x.candidate.split('-')[0]}.md"
+    base = x.candidate.split('-')[0]
+    card = Path(x.records) / 'cards' / ('K-combos.md' if base.startswith('K') else f'{base}.md')
     g = record(res, x.records, card)
     print(json.dumps({k: res['events'][k] for k in ('21d/cash', '63d/cash', '63d/minus100')}, ensure_ascii=False))
     print(json.dumps({k: {kk: v[kk] for kk in v if kk != 'yearly'} for k, v in res['portfolio'].items()}))

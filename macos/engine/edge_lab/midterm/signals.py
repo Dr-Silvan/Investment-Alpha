@@ -376,3 +376,61 @@ def s4_exit(panel, s20):
         c = panel.close[i, pos.j]
         return c < pos.entry_px * 0.92 or c < s20[i, pos.j]
     return fn
+
+
+# ---------------------------------------------------------------- S5
+def s5(panel, i0, i1, tenk_csv, top=0.20, lookback=252):
+    """S5 Lazy Prices: 10-K cosine similarity to last year's 10-K in the top 20%
+    of similarities filed during the previous 252 sessions."""
+    import csv
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    ny = ZoneInfo('America/New_York')
+    col = {t: j for j, t in enumerate(panel.tickers)}
+    rows = []
+    for r in csv.DictReader(open(tenk_csv)):
+        j = col.get(r['ticker'])
+        if j is None or not r['similarity']:
+            continue
+        n, p = float(r['words']), float(r['prev_words'])
+        if max(n, p) / max(min(n, p), 1) > 3:
+            continue
+        ts = datetime.fromisoformat(r['accepted'].replace('Z', '+00:00')).astimezone(ny)
+        day = ts.date().isoformat()
+        s = panel.index_of(day)
+        if s >= len(panel.dates):
+            continue
+        if panel.dates[s].date().isoformat() == day and (ts.hour, ts.minute) >= (16, 0):
+            s += 1
+        rows.append((s, j, float(r['similarity'])))
+    rows.sort()
+    events, hist = {}, []
+    for s, j, sim in rows:
+        hist = [h for h in hist if h[0] > s - lookback]
+        ok = len(hist) >= 50 and sim >= np.quantile([h[1] for h in hist], 1 - top)
+        hist.append((s, sim))
+        if ok and i0 <= s < i1 and s < len(panel.dates) and panel.member[s, j]:
+            events.setdefault(s, []).append((j, sim))
+    return events
+
+
+def tenk_rank(panel, tenk_csv, lookback=252):
+    """fn(i, j) -> percentile of the latest 10-K similarity of stock j filed in
+    the 252 sessions before row i, ranked against all 10-Ks of that window."""
+    ev = s5(panel, 0, len(panel.dates), tenk_csv, top=1.0, lookback=lookback)
+    by_j = {}
+    allv = []
+    for s, lst in ev.items():
+        for j, sim in lst:
+            by_j.setdefault(j, []).append((s, sim))
+            allv.append((s, sim))
+    allv.sort()
+
+    def fn(i, j):
+        mine = [(s, v) for s, v in by_j.get(j, []) if i - lookback <= s <= i]
+        if not mine:
+            return -1.0
+        v = mine[-1][1]
+        pool = [x for s, x in allv if i - lookback <= s <= i]
+        return float(np.mean(np.array(pool) <= v))
+    return fn

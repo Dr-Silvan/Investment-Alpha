@@ -84,3 +84,51 @@ class MembershipTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class LiveInsiderTests(unittest.TestCase):
+    def test_parse_purchase_only(self):
+        from edge_lab.midterm.live_insider import parse
+        xml = '''<SEC-DOCUMENT><ownershipDocument><documentType>4</documentType>
+        <issuer><issuerCik>0000012345</issuerCik><issuerTradingSymbol>abc</issuerTradingSymbol></issuer>
+        <reportingOwner><reportingOwnerId><rptOwnerCik>0000999</rptOwnerCik><rptOwnerName>DOE JANE</rptOwnerName>
+        </reportingOwnerId><reportingOwnerRelationship><isOfficer>1</isOfficer><officerTitle>CEO</officerTitle>
+        </reportingOwnerRelationship></reportingOwner><aff10b5One>0</aff10b5One>
+        <nonDerivativeTable>
+        <nonDerivativeTransaction><transactionDate><value>2026-12-01</value></transactionDate>
+        <transactionCoding><transactionCode>P</transactionCode></transactionCoding>
+        <transactionAmounts><transactionShares><value>1000</value></transactionShares>
+        <transactionPricePerShare><value>50.5</value></transactionPricePerShare>
+        <transactionAcquiredDisposedCode><value>A</value></transactionAcquiredDisposedCode></transactionAmounts>
+        </nonDerivativeTransaction>
+        <nonDerivativeTransaction><transactionDate><value>2026-12-01</value></transactionDate>
+        <transactionCoding><transactionCode>S</transactionCode></transactionCoding>
+        <transactionAmounts><transactionShares><value>10</value></transactionShares>
+        <transactionPricePerShare><value>51</value></transactionPricePerShare>
+        <transactionAcquiredDisposedCode><value>D</value></transactionAcquiredDisposedCode></transactionAmounts>
+        </nonDerivativeTransaction></nonDerivativeTable></ownershipDocument></SEC-DOCUMENT>'''
+        rows = parse(xml, 'acc', '2026-12-02')
+        self.assertEqual(len(rows), 1)
+        r = rows[0]
+        self.assertEqual((r['ticker'], r['issuer_cik'], r['owner_cik'], r['title']), ('ABC', '12345', '999', 'CEO'))
+        self.assertAlmostEqual(r['value'], 50500)
+        self.assertEqual(r['plan'], '')
+
+
+class LiveTests(unittest.TestCase):
+    def test_slots_exit_and_digest(self):
+        import tempfile
+        from edge_lab.midterm import live
+        cal = [f'2026-12-{d:02d}' for d in range(1, 31)]
+        with tempfile.TemporaryDirectory() as root:
+            sig = [dict(ticker=t, candidate='S3', grade='B', why='내부자 3명 매수', score=s, hold=3)
+                   for t, s in (('AAA', 1), ('BBB', 2), ('CCC', 3))]
+            state, digest = live.run(root, '2026-12-01', sig, cal, slots=2)
+            self.assertEqual([p['ticker'] for p in state['positions']], ['CCC', 'BBB'])
+            self.assertIn('CCC', digest)
+            self.assertEqual(state['positions'][0]['exit'], '2026-12-05')
+            again, d2 = live.run(root, '2026-12-01', sig, cal, slots=2)
+            self.assertEqual(d2, digest)
+            state, digest = live.run(root, '2026-12-05', [], cal, slots=2)
+            self.assertEqual(state['positions'], [])
+            self.assertIn('⏹', digest)
