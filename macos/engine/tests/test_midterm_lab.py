@@ -84,3 +84,32 @@ class MembershipTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class LiveInsiderTests(unittest.TestCase):
+    def test_parse_purchase_only(self):
+        from edge_lab.midterm.live_insider import parse
+        xml = '''<SEC-DOCUMENT><ownershipDocument><documentType>4</documentType>
+        <issuer><issuerCik>0000012345</issuerCik><issuerTradingSymbol>abc</issuerTradingSymbol></issuer>
+        <reportingOwner><reportingOwnerId><rptOwnerCik>0000999</rptOwnerCik><rptOwnerName>DOE JANE</rptOwnerName>
+        </reportingOwnerId><reportingOwnerRelationship><isOfficer>1</isOfficer><officerTitle>CEO</officerTitle>
+        </reportingOwnerRelationship></reportingOwner><aff10b5One>0</aff10b5One>
+        <nonDerivativeTable>
+        <nonDerivativeTransaction><transactionDate><value>2026-12-01</value></transactionDate>
+        <transactionCoding><transactionCode>P</transactionCode></transactionCoding>
+        <transactionAmounts><transactionShares><value>1000</value></transactionShares>
+        <transactionPricePerShare><value>50.5</value></transactionPricePerShare>
+        <transactionAcquiredDisposedCode><value>A</value></transactionAcquiredDisposedCode></transactionAmounts>
+        </nonDerivativeTransaction>
+        <nonDerivativeTransaction><transactionDate><value>2026-12-01</value></transactionDate>
+        <transactionCoding><transactionCode>S</transactionCode></transactionCoding>
+        <transactionAmounts><transactionShares><value>10</value></transactionShares>
+        <transactionPricePerShare><value>51</value></transactionPricePerShare>
+        <transactionAcquiredDisposedCode><value>D</value></transactionAcquiredDisposedCode></transactionAmounts>
+        </nonDerivativeTransaction></nonDerivativeTable></ownershipDocument></SEC-DOCUMENT>'''
+        rows = parse(xml, 'acc', '2026-12-02')
+        self.assertEqual(len(rows), 1)
+        r = rows[0]
+        self.assertEqual((r['ticker'], r['issuer_cik'], r['owner_cik'], r['title']), ('ABC', '12345', '999', 'CEO'))
+        self.assertAlmostEqual(r['value'], 50500)
+        self.assertEqual(r['plan'], '')
