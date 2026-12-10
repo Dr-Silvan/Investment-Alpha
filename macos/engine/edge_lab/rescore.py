@@ -46,6 +46,13 @@ FILTERS = {
     '52주 신고가 첫 눌림': dict(rsi_max=65.0, rr_max=2.0),
     '실적 갭 AVWAP': dict(ret60_max=0.22),
     'Discount 200': dict(reaction_volume_max=1.5),
+    # second round (2026-12-10, user-approved): same reaction-volume limit for the other
+    # Discount rules, RSI 30-40 for the touch variants, volatile names for RS pullback / Swing.
+    'Discount 50': dict(reaction_volume_max=1.5),
+    'Discount 200 터치': dict(reaction_volume_max=1.5, rsi_min=30.0, rsi_max=40.0),
+    'Discount 50 터치': dict(reaction_volume_max=1.5, rsi_min=30.0, rsi_max=40.0),
+    '상대강도 눌림': dict(atr_pct_min=0.03),
+    'Swing AVWAP': dict(atr_pct_min=0.03),
 }
 
 
@@ -60,6 +67,12 @@ def blocked(data, sig, r, f):
     rsi = data.rsi(i)
     if 'rsi_max' in f and (rsi is None or rsi > f['rsi_max']):
         return 'filter:rsi_max'
+    if 'rsi_min' in f and (rsi is None or rsi < f['rsi_min']):
+        return 'filter:rsi_min'
+    if 'atr_pct_min' in f:
+        atr = data.atr(r)
+        if not atr or atr / bars[r]['close'] < f['atr_pct_min']:
+            return 'filter:atr_pct_min'
     avg = data.vol_avg[r]
     if 'reaction_volume_max' in f and (not avg or bars[r]['volume'] >= f['reaction_volume_max'] * avg):
         return 'filter:reaction_volume_max'

@@ -179,6 +179,11 @@ class FilterTests(unittest.TestCase):
         self.assertIsNone(blocked(d, sig, 62, dict(ret60_min=0.07)))
         self.assertEqual(blocked(d, sig, 62, dict(ret60_max=0.05)), 'filter:ret60_max')
         self.assertEqual(blocked(d, sig, 62, dict(rsi_max=65)), 'filter:rsi_max')
+        self.assertEqual(blocked(d, sig, 62, dict(rsi_min=75)), 'filter:rsi_min')
+        d.atr = lambda i: 2.0
+        self.assertEqual(blocked(d, sig, 62, dict(atr_pct_min=0.03)), 'filter:atr_pct_min')
+        d.atr = lambda i: 4.0
+        self.assertIsNone(blocked(d, sig, 62, dict(atr_pct_min=0.03)))
         d.bars[62]['volume'] = 1600
         self.assertEqual(blocked(d, sig, 62, dict(reaction_volume_max=1.5)), 'filter:reaction_volume_max')
 
