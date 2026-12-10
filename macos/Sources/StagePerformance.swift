@@ -414,8 +414,8 @@ extension StagePerformancePanel {
     /// Mean change wording: |Δ| < 0.5%p similar, else better / worse.
     func compare(_ a:Double,_ b:Double)->(String,NarrativeLine.Tone) {
         let d=a-b
-        if abs(d)<0.005 {return ("비슷해요",.plain)}
-        return d>0 ? ("좋아요",.good):("나빠요",.bad)
+        if abs(d)<0.005 {return ("비슷했어요",.plain)}
+        return d>0 ? ("좋았어요",.good):("나빴어요",.bad)
     }
     func modeLine(_ c:StageStatCell,_ s:Int,_ plan:Bool)->NarrativeLine {
         let mean=c.mean ?? 0,tone:NarrativeLine.Tone=mean>=0 ? .good:.bad
@@ -452,13 +452,13 @@ extension StagePerformancePanel {
         if rsiOn,let r=rsiNow,let bm=base?.mean {
             if let c=shown,c.n>0,let m=c.mean {
                 let (w,t)=compare(m,bm)
-                now.append(NarrativeLine(text:"지금과 같은 \(Self.rsiText(Self.rsiKey(r))) 구간만 보면 평균 \(p2(m))(\(c.n)건)로 전체(\(p2(bm)))보다 \(w).".replacingOccurrences(of:"보다 비슷해요",with:"와 비슷해요"),tone:t))
+                now.append(NarrativeLine(text:"지금과 같은 \(Self.rsiText(Self.rsiKey(r))) 구간만 보면 평균 \(p2(m))(\(c.n)건)로 전체(\(p2(bm)))보다 \(w).".replacingOccurrences(of:"보다 비슷했어요",with:"와 비슷했어요"),tone:t))
             } else {now.append(NarrativeLine(text:"지금과 같은 RSI 구간의 기록이 없어요.",tone:.note))}
         }
         if withGauge,let bm=base?.mean {
             if let m=matched,let mm=m.cell.mean {
                 let (w,t)=compare(mm,bm)
-                now.append(NarrativeLine(text:"지금과 같은 보조지표 상황만 보면 평균 \(p2(mm))(\(m.cell.n)건)로 전체(\(p2(bm)))보다 \(w).".replacingOccurrences(of:"보다 비슷해요",with:"와 비슷해요"),tone:t))
+                now.append(NarrativeLine(text:"지금과 같은 보조지표 상황만 보면 평균 \(p2(mm))(\(m.cell.n)건)로 전체(\(p2(bm)))보다 \(w).".replacingOccurrences(of:"보다 비슷했어요",with:"와 비슷했어요"),tone:t))
             } else {now.append(NarrativeLine(text:"지금과 같은 보조지표 상황의 기록이 없어요.",tone:.note))}
         }
         if let c=shown,c.n>0,c.n<30 {now.append(NarrativeLine(text:"건수가 적어(30건 미만) 우연일 수 있어요.",tone:.note))}
@@ -527,8 +527,8 @@ extension StagePerformancePanel {
         // 5) Conclusion.
         if let c=shown,c.n>0,let m=c.mean {
             let line=c.n<30 ? NarrativeLine(text:"건수가 적어 결론을 내리기 어려워요.",tone:.note)
-                : m>=0 ? NarrativeLine(text:"과거 같은 상황에서는 평균적으로 이익이었어요.",tone:.good)
-                : NarrativeLine(text:"과거 같은 상황에서는 손실이 더 많았어요.",tone:.bad)
+                : m>=0 ? NarrativeLine(text:"과거 같은 상황에서는 평균적으로 벌었어요.",tone:.good)
+                : NarrativeLine(text:"과거 같은 상황에서는 평균적으로 잃었어요.",tone:.bad)
             out.append(NarrativeSection(title:"결론",lines:[line]))
         }
         return out
