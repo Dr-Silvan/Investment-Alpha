@@ -197,3 +197,23 @@ class StopStudyTradeTests(unittest.TestCase):
         ret, how = trade(bars, 0, 100, None, None, days=20, cost_bps=0)
         self.assertEqual(how, 'time')
         self.assertAlmostEqual(ret, 0.0)
+
+
+class NativeExitTests(unittest.TestCase):
+    def _bars(self, rows):
+        return [dict(open=o, high=h, low=l, close=c) for o, h, l, c in rows]
+
+    def test_close_stop_and_target(self):
+        from edge_lab import native_exits as n
+        n_cost = n.COST
+        n.COST = 0
+        try:
+            bars = self._bars([(100, 101, 99, 100), (100, 101, 90, 96)] + [(96, 97, 95, 96)] * 70)
+            self.assertEqual(n.run_exit(bars, 0, 100, stop_close=97)[1], 'stop')
+            self.assertAlmostEqual(n.run_exit(bars, 0, 100, stop_close=97)[0], -0.04)
+            up = self._bars([(100, 101, 99, 100), (100, 106, 99, 105)] + [(105, 106, 104, 105)] * 70)
+            self.assertEqual(n.run_exit(up, 0, 100, stop_close=97, target=104)[:2], (0.04, 'target'))
+            flip = n.run_exit(up, 0, 100, flip=lambda d: d == 3)
+            self.assertEqual(flip[1:], ('swing_end', 3))
+        finally:
+            n.COST = n_cost

@@ -106,10 +106,21 @@ def all_signals(data, since=200):
             if r['status'] == 'BUY_CANDIDATE':
                 found.append(dict(strategy='Harmonics', index=i,
                                   prz_low=min(p['prz_low'] for p in r['patterns']),
-                                  prz_high=max(p['prz_high'] for p in r['patterns'])))
+                                  prz_high=max(p['prz_high'] for p in r['patterns']),
+                                  xad=_xad(r['patterns'])))
     except Exception:
         pass
     return sorted(found, key=lambda s: (s['index'], s['strategy']))
+
+
+def _xad(patterns):
+    """X, A and D prices of the highest-scoring pattern (research: textbook Harmonics exits)."""
+    try:
+        best = max(patterns, key=lambda p: p.get('score', 0))
+        pts = {p['label']: p['price'] for p in best['points']}
+        return pts['X'], pts['A'], pts['D']
+    except (KeyError, ValueError, TypeError):
+        return None
 
 
 def latest_signals(data, since):
