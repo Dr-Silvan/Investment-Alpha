@@ -113,3 +113,22 @@ class LiveInsiderTests(unittest.TestCase):
         self.assertEqual((r['ticker'], r['issuer_cik'], r['owner_cik'], r['title']), ('ABC', '12345', '999', 'CEO'))
         self.assertAlmostEqual(r['value'], 50500)
         self.assertEqual(r['plan'], '')
+
+
+class LiveTests(unittest.TestCase):
+    def test_slots_exit_and_digest(self):
+        import tempfile
+        from edge_lab.midterm import live
+        cal = [f'2026-12-{d:02d}' for d in range(1, 31)]
+        with tempfile.TemporaryDirectory() as root:
+            sig = [dict(ticker=t, candidate='S3', grade='B', why='내부자 3명 매수', score=s, hold=3)
+                   for t, s in (('AAA', 1), ('BBB', 2), ('CCC', 3))]
+            state, digest = live.run(root, '2026-12-01', sig, cal, slots=2)
+            self.assertEqual([p['ticker'] for p in state['positions']], ['CCC', 'BBB'])
+            self.assertIn('CCC', digest)
+            self.assertEqual(state['positions'][0]['exit'], '2026-12-05')
+            again, d2 = live.run(root, '2026-12-01', sig, cal, slots=2)
+            self.assertEqual(d2, digest)
+            state, digest = live.run(root, '2026-12-05', [], cal, slots=2)
+            self.assertEqual(state['positions'], [])
+            self.assertIn('⏹', digest)
