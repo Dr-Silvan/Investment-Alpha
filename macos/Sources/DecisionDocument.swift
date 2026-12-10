@@ -77,18 +77,26 @@ struct DecisionWorkspace:View {
     nonisolated private static func key(_ e:DeskEntry)->String {e.id+"|"+e.session}
     /// Day's signals plus still-tracked episodes, highest Stage first once the summary is in.
     private var entries:[DeskEntry] {
-        let latest=tracker?.session ?? events.map(\.session).max() ?? ""
         // "전체 날짜" shows today's snapshot (latest session + tracked); a picked date shows that day.
         let newest=max(tracker?.session ?? "",events.map(\.session).max() ?? "")
+        let latest=newest
         let shown=selectedDate==nil ? events.filter{$0.session==newest}:events
-        var list=shown.map{DeskEntry(id:$0.id,ticker:$0.ticker,session:$0.session,eventID:$0.id,tracked:false,isNew:$0.session==latest)}
+        // A ticker already being tracked since an earlier day is not a new entry, even with a new signal today.
+        var older=Set<String>()
+        for item in tracker?.tracked.values.map({$0}) ?? [] where (item.first_seen ?? item.signal_session)<latest {older.insert(item.ticker)}
+        var list=shown.map{e in
+            DeskEntry(id:e.id,ticker:e.ticker,session:e.session,eventID:e.id,tracked:older.contains(e.ticker),
+                      isNew:e.session==latest && !older.contains(e.ticker))
+        }
         if let t=tracker,selectedDate==nil || selectedDate==t.session {
-            let today=Set(list.filter{$0.session==t.session}.map(\.ticker))
+            // One page per ticker: a tracked ticker that also has a new signal shows once (the signal).
+            let today=Set(list.map(\.ticker))
+            let day=selectedDate ?? newest
             var added=Set<String>()
             for item in t.tracked.values.sorted(by:{($0.stage,$0.ticker)>($1.stage,$1.ticker)})
             where !today.contains(item.ticker) && !added.contains(item.ticker) && (tickerFilter==nil || item.ticker==tickerFilter) {
                 added.insert(item.ticker)
-                list.append(DeskEntry(id:"tracked|"+item.ticker,ticker:item.ticker,session:t.session,eventID:nil,tracked:true,isNew:item.first_seen==t.session))
+                list.append(DeskEntry(id:"tracked|"+item.ticker,ticker:item.ticker,session:day,eventID:nil,tracked:true,isNew:item.first_seen==day))
             }
         }
         let order=Dictionary(list.enumerated().map{($1.id,$0)},uniquingKeysWith:{a,_ in a})
