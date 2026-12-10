@@ -1,0 +1,214 @@
+"""SEC EDGAR data: earnings-release dates (8-K item 2.02), quarterly revenue
+and EPS (XBRL company facts) and insider open-market purchases (Form 4 data sets).
+
+Tickers map to CIKs through www.sec.gov/files/company_tickers.json, which lists
+only symbols trading today, so delisted members have no CIK here; they also
+have no Yahoo prices, so they drop out of the testable universe either way.
+
+python -m edge_lab.midterm.sec earnings --tickers T.txt --out DIR
+python -m edge_lab.midterm.sec facts    --tickers T.txt --out DIR
+python -m edge_lab.midterm.sec insiders --start 2006 --end 2026 --out DIR
+"""
+import argparse
+import csv
+import io
+import json
+import time
+import urllib.request
+import zipfile
+from pathlib import Path
+
+UA = {'User-Agent': 'PulseDesk research script contact@example.org'}
+_last = [0.0]
+
+
+def get(url, tries=4):
+    for attempt in range(tries):
+        wait = 0.15 - (time.time() - _last[0])
+        if wait > 0:
+            time.sleep(wait)
+        _last[0] = time.time()
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=120) as r:
+                return r.read()
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                return None
+            if attempt == tries - 1:
+                raise
+        except OSError:
+            if attempt == tries - 1:
+                raise
+        time.sleep(2 ** attempt * 3)
+
+
+def cik_map(cache):
+    p = Path(cache) / 'company_tickers.json'
+    if not p.exists():
+        p.write_bytes(get('https://www.sec.gov/files/company_tickers.json'))
+    data = json.loads(p.read_text())
+    return {v['ticker'].upper().replace('.', '-'): int(v['cik_str']) for v in data.values()}
+
+
+def _filings(block):
+    keys = ('form', 'filingDate', 'acceptanceDateTime', 'items', 'reportDate')
+    n = len(block['form'])
+    return [dict(zip(keys, (block.get(k, [''] * n)[i] for k in keys))) for i in range(n)]
+
+
+def submissions(cik):
+    raw = get(f'https://data.sec.gov/submissions/CIK{cik:010d}.json')
+    if raw is None:
+        return []
+    d = json.loads(raw)
+    out = _filings(d['filings']['recent'])
+    for f in d['filings'].get('files', []):
+        more = get(f'https://data.sec.gov/submissions/{f["name"]}')
+        if more:
+            out += _filings(json.loads(more))
+    return out
+
+
+def earnings_dates(filings):
+    """8-K/8-K/A with item 2.02 -> (filing date, acceptance time UTC)."""
+    rows = {(f['filingDate'], f['acceptanceDateTime'])
+            for f in filings if f['form'] in ('8-K', '8-K/A') and '2.02' in (f['items'] or '')}
+    return sorted(rows)
+
+
+FACT_TAGS = {
+    'revenue': ['Revenues', 'RevenueFromContractWithCustomerExcludingAssessedTax', 'SalesRevenueNet',
+                'RevenueFromContractWithCustomerIncludingAssessedTax', 'SalesRevenueGoodsNet'],
+    'eps': ['EarningsPerShareDiluted', 'EarningsPerShareBasic'],
+}
+
+
+def quarterly_facts(cik):
+    """Quarterly (~90 day) values with the date each was first filed."""
+    raw = get(f'https://data.sec.gov/api/xbrl/companyfacts/CIK{cik:010d}.json')
+    if raw is None:
+        return []
+    gaap = json.loads(raw).get('facts', {}).get('us-gaap', {})
+    out = []
+    for name, tags in FACT_TAGS.items():
+        seen = {}
+        for tag in tags:
+            for unit, vals in gaap.get(tag, {}).get('units', {}).items():
+                for v in vals:
+                    if not v.get('start') or v.get('form') not in ('10-Q', '10-K', '10-Q/A', '10-K/A'):
+                        continue
+                    days = (_d(v['end']) - _d(v['start'])).days
+                    if not 80 <= days <= 100:
+                        continue
+                    key = v['end']
+                    if key not in seen or v['filed'] < seen[key][1]:
+                        seen[key] = (v['val'], v['filed'], tag)
+        out += [(name, end, val, filed, tag) for end, (val, filed, tag) in sorted(seen.items())]
+    return out
+
+
+def _d(s):
+    from datetime import date
+    return date.fromisoformat(s)
+
+
+def insider_purchases(year, quarter, cache):
+    """Open-market purchases (code P) from the quarterly Form 3/4/5 data set."""
+    name = f'{year}q{quarter}_form345.zip'
+    p = Path(cache) / name
+    if not p.exists():
+        raw = get(f'https://www.sec.gov/files/structureddata/data/insider-transactions-data-sets/{name}')
+        if raw is None:
+            return []
+        p.write_bytes(raw)
+    z = zipfile.ZipFile(p)
+
+    def table(fname):
+        with z.open(fname) as f:
+            return list(csv.DictReader(io.TextIOWrapper(f, 'utf-8', errors='replace'), delimiter='\t'))
+    sub = {r['ACCESSION_NUMBER']: r for r in table('SUBMISSION.tsv')}
+    owners = {}
+    for r in table('REPORTINGOWNER.tsv'):
+        owners.setdefault(r['ACCESSION_NUMBER'], []).append(r)
+    out = []
+    for t in table('NONDERIV_TRANS.tsv'):
+        if t.get('TRANS_CODE') != 'P' or t.get('TRANS_ACQUIRED_DISP_CD') != 'A':
+            continue
+        s = sub.get(t['ACCESSION_NUMBER'])
+        if not s or s.get('DOCUMENT_TYPE') not in ('4', '4/A'):
+            continue
+        own = owners.get(t['ACCESSION_NUMBER'], [{}])
+        try:
+            shares, price = float(t['TRANS_SHARES'] or 0), float(t['TRANS_PRICEPERSHARE'] or 0)
+        except ValueError:
+            continue
+        out.append(dict(
+            accession=t['ACCESSION_NUMBER'], filed=s.get('FILING_DATE', ''),
+            trade=t.get('TRANS_DATE', ''), issuer_cik=s.get('ISSUERCIK', ''),
+            ticker=(s.get('ISSUERTRADINGSYMBOL') or '').upper(),
+            owner_cik=own[0].get('RPTOWNERCIK', ''), owner=own[0].get('RPTOWNERNAME', ''),
+            relation=own[0].get('RPTOWNER_RELATIONSHIP', ''), title=own[0].get('RPTOWNER_TITLE', ''),
+            shares=shares, price=price, value=shares * price,
+            plan=(s.get('AFF10B5ONE') or '').strip()))
+    return out
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument('what', choices=['earnings', 'facts', 'insiders'])
+    p.add_argument('--tickers', type=Path)
+    p.add_argument('--out', required=True, type=Path)
+    p.add_argument('--start', type=int, default=2006)
+    p.add_argument('--end', type=int, default=2026)
+    a = p.parse_args(argv)
+    a.out.mkdir(parents=True, exist_ok=True)
+    if a.what == 'insiders':
+        rows = []
+        for y in range(a.start, a.end + 1):
+            for q in range(1, 5):
+                got = insider_purchases(y, q, a.out)
+                rows += got
+                print(y, q, len(got), flush=True)
+        with open(a.out / 'insider_purchases.csv', 'w', newline='') as f:
+            w = csv.DictWriter(f, fieldnames=list(rows[0]))
+            w.writeheader()
+            w.writerows(rows)
+        return
+    ciks = cik_map(a.out)
+    tickers = [t.strip() for t in a.tickers.read_text().split() if t.strip()]
+    path = a.out / f'{a.what}.csv'
+    done = set()
+    if path.exists():
+        done = {r['ticker'] for r in csv.DictReader(open(path))}
+    new = not path.exists()
+    with open(path, 'a', newline='') as f:
+        w = csv.writer(f)
+        if new:
+            w.writerow(['ticker', 'cik', 'filed', 'accepted'] if a.what == 'earnings'
+                       else ['ticker', 'cik', 'item', 'period_end', 'value', 'filed', 'tag'])
+        for n, t in enumerate(tickers, 1):
+            if t in done:
+                continue
+            cik = ciks.get(t)
+            if cik is None:
+                w.writerow([t, '', '', ''] if a.what == 'earnings' else [t, '', '', '', '', '', ''])
+                continue
+            try:
+                if a.what == 'earnings':
+                    rows = earnings_dates(submissions(cik)) or [('', '')]
+                    for d, acc in rows:
+                        w.writerow([t, cik, d, acc])
+                else:
+                    rows = quarterly_facts(cik) or [('', '', '', '', '')]
+                    for r in rows:
+                        w.writerow([t, cik, *r])
+            except Exception as e:  # keep going; the gap is visible as a missing ticker
+                print('error', t, e, flush=True)
+                continue
+            f.flush()
+            if n % 50 == 0:
+                print(n, len(tickers), flush=True)
+
+
+if __name__ == '__main__':
+    main()
