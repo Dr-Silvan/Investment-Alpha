@@ -19,11 +19,12 @@ from . import plans
 from .candidates import NAMES as NEW, new_signals, rs_percentiles
 from .levels import Evidence, cluster
 from .live import rsi_bucket
-from .rescore import Context, bench_curve, extras, reaction
+from .rescore import FILTERS, Context, bench_curve, blocked, extras, reaction
 from .stages import TickerData
 
 HORIZONS = (5, 10, 20)
 DEFAULT = NEW + ('Discount 200',)
+# --filters applies rescore.FILTERS before splitting, to look for limits on top of them.
 
 
 def bucket(x, edges, labels):
@@ -42,7 +43,7 @@ def forward(bars, e, h, bench):
     return bars[e + h]['close'] * k / bars[e]['open'] - 1 - bench[h]
 
 
-def ticker_diag(data, signals):
+def ticker_diag(data, signals, filters=None):
     ctx, ev, bars = Context(data), Evidence(data), data.bars
     bench = bench_curve(bars)
     out = {}
@@ -55,6 +56,9 @@ def ticker_diag(data, signals):
         acc['raw'].append(raw)
         if r is None or r + 1 + plans.MAX_HOLD >= len(bars):
             continue
+        f = (filters or {}).get(s, {})
+        if f and blocked(data, sig, r, f):
+            continue
         atr = data.atr(r)
         if not atr:
             continue
@@ -66,7 +70,7 @@ def ticker_diag(data, signals):
                 continue
             plan, _ = plans.harmonic_plan(zl, ref, atr, *sig['xad'])
         else:
-            plan, _ = plans.make_plan(zl, ref, atr, require)
+            plan, _ = plans.make_plan(zl, ref, atr, require, rr_max=f.get('rr_max'))
         if plan is None:
             continue
         got, _ = plans.enter(bars, r, plan, 'limit1')
@@ -85,6 +89,10 @@ def ticker_diag(data, signals):
             gap=bucket(bars[r + 1]['open'] / ref - 1, (-0.005, 0.005), ('down', 'flat', 'up')),
             strength=str(min(plan['strength'], 4)) + ('+' if plan['strength'] >= 4 else ''),
             rr=bucket(plan['rr'], (2, 3), ('1.5-2', '2-3', '3+')),
+            ret60=bucket(bars[i]['close'] / bars[i - 60]['close'] - 1 if i >= 60 else None,
+                         (0, 0.07, 0.22), ('<0%', '0-7%', '7-22%', '22%+')),
+            atr_pct=bucket(atr / ref, (0.02, 0.03), ('<2%', '2-3%', '3%+')),
+            wait=bucket(r - i, (3, 6), ('1-2 days', '3-5 days', '6+ days')),
         )
         b = bench[res['held']] if res['held'] < len(bench) else None
         acc['trades'].append(dict(ret=res['ret'], excess=None if b is None else res['ret'] - b,
@@ -133,7 +141,7 @@ def markdown(result):
 
 
 def _work(args):
-    path, market, rs, only = args
+    path, market, rs, only, filters = args
     from .live import all_signals
     try:
         bars = json.loads(Path(path).read_text())['bars']
@@ -141,7 +149,7 @@ def _work(args):
             return None
         data = TickerData(Path(path).stem, bars, market)
         sigs = [x for x in all_signals(data) + new_signals(data, rs) if x['strategy'] in only]
-        return dict(acc=ticker_diag(data, sigs))
+        return dict(acc=ticker_diag(data, sigs, filters))
     except Exception as e:
         return dict(error=f'{Path(path).stem}: {type(e).__name__}: {e}')
 
@@ -154,6 +162,7 @@ def main(argv=None):
     ap.add_argument('--out', required=True)
     ap.add_argument('--workers', type=int, default=4)
     ap.add_argument('--only', nargs='*', default=list(DEFAULT))
+    ap.add_argument('--filters', action='store_true')
     a = ap.parse_args(argv)
     market = market_regime_from(a.market) if a.market else {}
     files = sorted(p for p in Path(a.history).glob('*.json') if p.stem.isupper() and p.stem != 'SPY')
@@ -167,7 +176,8 @@ def main(argv=None):
     del closes
     total, used, errors = {}, 0, []
     with ProcessPoolExecutor(a.workers) as pool:
-        for part in pool.map(_work, [(str(p), market, rs.get(p.stem, {}), set(a.only)) for p in files], chunksize=2):
+        for part in pool.map(_work, [(str(p), market, rs.get(p.stem, {}), set(a.only),
+                                     FILTERS if a.filters else None) for p in files], chunksize=2):
             if part is None:
                 continue
             if 'error' in part:

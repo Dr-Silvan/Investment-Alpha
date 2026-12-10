@@ -163,3 +163,29 @@ class CandidateTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class FilterTests(unittest.TestCase):
+    def test_blocked(self):
+        from edge_lab.rescore import blocked
+
+        class D:
+            pass
+        d = D()
+        d.bars = bars([(100, 101, 99, 100)] * 60 + [(110, 111, 109, 110)] * 5)
+        d.vol_avg = [1000] * 65
+        d.rsi = lambda i: 70.0
+        sig = dict(index=61)
+        self.assertIsNone(blocked(d, sig, 62, dict(ret60_min=0.07)))
+        self.assertEqual(blocked(d, sig, 62, dict(ret60_max=0.05)), 'filter:ret60_max')
+        self.assertEqual(blocked(d, sig, 62, dict(rsi_max=65)), 'filter:rsi_max')
+        d.bars[62]['volume'] = 1600
+        self.assertEqual(blocked(d, sig, 62, dict(reaction_volume_max=1.5)), 'filter:reaction_volume_max')
+
+    def test_rr_cap_picks_closer_target(self):
+        zl = [zone(98, 98, 2), zone(104, 104, 2), zone(108, 108, 3)]
+        self.assertEqual(plans.make_plan(zl, 100, 2, window=(0, 3))[0]['t1'], 104)
+        zl = [zone(98, 98, 2), zone(103.2, 103.2, 2), zone(108, 108, 3)]
+        self.assertEqual(plans.make_plan(zl, 100, 2, window=(0, 3))[0]['t1'], 108)
+        self.assertEqual(plans.make_plan([zone(98, 98, 2), zone(108, 108, 3)], 100, 2, window=(0, 3), rr_max=2.0)[1],
+                         'rr_below_1.5')

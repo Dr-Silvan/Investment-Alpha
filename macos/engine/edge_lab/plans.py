@@ -31,7 +31,7 @@ MAX_HOLD = 60
 COST = 10 / 10000
 
 
-def make_plan(zone_list, ref, atr, require=None, window=(STOP_MIN, STOP_MAX)):
+def make_plan(zone_list, ref, atr, require=None, window=(STOP_MIN, STOP_MAX), rr_max=None):
     stops = [z for z in zone_list if z['top'] < ref and z['bottom'] >= ref - STOP_ATR * atr
              and z['strength'] >= 2 and (require is None or require in z['families'])
              and window[0] * atr <= ref - (z['bottom'] - BUFFER * atr) <= window[1] * atr]
@@ -52,7 +52,7 @@ def make_plan(zone_list, ref, atr, require=None, window=(STOP_MIN, STOP_MAX)):
         sp = s['bottom'] - BUFFER * atr
         for t in targets:
             rr = (t['bottom'] - ref) / (ref - sp)
-            if rr < RR:
+            if rr < RR or (rr_max is not None and rr > rr_max):
                 continue
             key = (min(s['strength'], t['strength']), -t['bottom'], rr)
             if best is None or key > best[0]:
