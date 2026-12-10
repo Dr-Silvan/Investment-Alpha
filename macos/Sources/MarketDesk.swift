@@ -325,7 +325,7 @@ struct DeskView: View {
                         .accessibilityLabel(showWatchlist ? "감시 목록 접기":"감시 목록 펼치기")
                 }
             }.buttonStyle(.plain).padding(.horizontal,22).padding(.bottom,8)
-            if deskPage==3 {CompanyWorkspace(model:model)} else if deskPage==2 {StrategyLabView()} else if deskPage==1 {InvestmentLedger(host:ledgerHost)} else {
+            if deskPage==3 {CompanyWorkspace(model:model)} else if deskPage==2 {StrategyStudioView()} else if deskPage==1 {InvestmentLedger(host:ledgerHost)} else {
             HStack(alignment:.top,spacing:18) {
                 timeline.frame(width:205).clipShape(RoundedRectangle(cornerRadius:5))
                     .overlay(RoundedRectangle(cornerRadius:5).stroke(Color(hex:0x806F4B),lineWidth:1))

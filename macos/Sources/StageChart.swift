@@ -372,6 +372,8 @@ struct SignalSummaryRow:Decodable,Identifiable {
 struct EntryWindow:Decodable {
     let trigger:Double;let max_entry:Double;let stop:Double;let target:Double;let rr:Double?
     let sessions_left:Int;let start:String?;let until:String?
+    /// Wording of the applied operating rule (edge_lab.operating), when the engine sends it.
+    let mode:String?;let rule:String?
     static func day(_ s:String?)->String {
         guard let s,let d=ISO8601DateFormatter.day.date(from:s) else {return "—"}
         let f=DateFormatter();f.locale=Locale(identifier:"ko_KR");f.timeZone=TimeZone(identifier:"UTC");f.dateFormat="M/d(E)"
@@ -390,7 +392,7 @@ struct EntryWindowCard:View {
             HStack(spacing:8) {
                 Image(systemName:"scope").font(.title3)
                 Text("매수 고려 시점").font(.system(size:18,weight:.bold))
-                Text("다음 거래일 하루").font(.system(size:12,weight:.bold)).padding(.horizontal,8).padding(.vertical,3)
+                Text(w.sessions_left>1 ? "다음 \(w.sessions_left)거래일":"다음 거래일 하루").font(.system(size:12,weight:.bold)).padding(.horizontal,8).padding(.vertical,3)
                     .background(Desk.yellow.opacity(0.18),in:Capsule())
                 Spacer()
             }
@@ -411,7 +413,7 @@ struct EntryWindowCard:View {
                     Text("손익비 "+(w.rr.map{String(format:"1 : %.1f",$0)} ?? "—")+" (상한 기준)").font(.caption).foregroundStyle(Desk.muted)
                 }
             }
-            Text("규칙: 다음 거래일 장 시작에 예약 매수합니다. 시가가 \(money(w.max_entry)) 이하면 시가에, 더 높으면 \(money(w.max_entry)) 지정가로 그날만 기다립니다. 시가가 손절 \(money(w.stop)) 아래면 건너뜁니다. 산 뒤에는 1차 목표 \(money(w.target)) 지정가 매도, 종가가 손절 아래면 다음 날 시가 매도, 최대 60거래일.")
+            Text(w.rule.map{"규칙: 다음 거래일 장 시작 예약 매수 · "+$0+" 시가가 손절 \(money(w.stop)) 아래면 건너뜁니다."} ?? "규칙: 다음 거래일 장 시작에 예약 매수합니다. 시가가 \(money(w.max_entry)) 이하면 시가에, 더 높으면 \(money(w.max_entry)) 지정가로 그날만 기다립니다. 시가가 손절 \(money(w.stop)) 아래면 건너뜁니다.")
                 .font(.callout).fixedSize(horizontal:false,vertical:true)
             Text("연구용 규칙 · 주문 기능 없음 · 투자 판단은 직접").font(.caption).foregroundStyle(Desk.muted)
         }.padding(16).frame(maxWidth:.infinity,alignment:.leading)

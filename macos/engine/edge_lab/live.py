@@ -44,7 +44,26 @@ REASON = {
     'no_data': '다음 거래일 자료 없음',
     'filter:reaction_volume_max': '반응 봉 거래량이 1.5배 이상(이 전략엔 불리)',
     'filter:atr_pct_min': '변동성(ATR)이 가격의 3% 미만',
+    'filter:grade': '환경 등급이 적용 규칙 밖',
+    'filter:rsi': '신호일 RSI가 적용 규칙 밖',
+    'rr_below_2': '손익비 2 미만(적용 규칙)',
+    'weak_target': '목표 근거 3개 미만(적용 규칙)',
 }
+ENTRY_TEXT = {
+    'limit1': '시가 ≤ {cap}면 시가, 아니면 {cap} 지정가(당일)',
+    'limit3': '시가 ≤ {cap}면 시가, 아니면 {cap} 지정가(3거래일)',
+    'open': '장 시작 시장가 예약 매수(상한 없음)',
+}
+EXIT_TEXT = {'A': '1차 목표 지정가 전부', 'B': '1차 목표 위 마감 시 2차 목표까지 보유', 'C': '절반 1차 목표 · 절반 보유'}
+
+
+def rule_text(cfg, cap=None):
+    """(entry, exit) wording of an operating config for the conditions and the buy card."""
+    cfg = cfg or {}
+    money = '—' if cap is None else f'${cap:,.2f}'
+    entry = ENTRY_TEXT.get(cfg.get('entry', 'limit1'), '').format(cap=money)
+    stop = '종가 손절 → 다음 날 시가 매도 · ' if cfg.get('stop', True) else '손절 없음 · '
+    return entry, f"{stop}{EXIT_TEXT.get(cfg.get('exit', 'A'), '')} · 최대 {RULES['hold_days']}거래일"
 
 
 def reason_text(code):
@@ -190,8 +209,11 @@ def entry_window(ep, last_date, last_index):
     left = max(1, ep.deadline - last_index)
     days = next_sessions(last_date, left)
     rr = (ep.t1 - ep.trigger) / (ep.trigger - ep.stop) if ep.trigger > ep.stop else None
+    cfg = getattr(ep, '_config', None) or {}
+    entry, exit_ = rule_text(cfg, ep.max_entry)
     return dict(trigger=ep.trigger, max_entry=ep.max_entry, stop=ep.stop, target=ep.t1, rr=rr,
-                sessions_left=left, start=days[0] if days else None, until=days[-1] if days else None)
+                sessions_left=left, start=days[0] if days else None, until=days[-1] if days else None,
+                mode=cfg.get('entry', 'limit1'), rule=f'{entry}. 산 뒤에는 {exit_}.')
 
 
 FAMILY_NAME = {'vp': '거래량 분포(VP)', 'fib': '피보나치', 'ema': '이동평균(EMA)', 'swing': '스윙 고저점',
@@ -359,6 +381,7 @@ def stage_view(bars, market_path=None, with_stats=False):
                         'trigger', 'support_sources', 'target_sources', 'zone_low', 'zone_high')}
         row['status_text'] = describe(ep, data)
         row['note'] = reason_text(ep.note)
+        row['config'] = getattr(ep, '_config', None)
         sig = signals_by_episode.get(id(ep), {})
         row['reference'] = ({'AVWAP': sig.get('vwap')} if ep.strategy == 'Swing AVWAP' else
                             {f"{ep.strategy} 상단": sig.get('top')} if ep.strategy.startswith('Discount') else
@@ -453,21 +476,21 @@ def _conditions(row, grade, session):
     elif out == 'missed':
         c['4'] = dict(status='fail', reason=f"매수 불발 · {row.get('note') or '상한까지 내려오지 않음'}")
     elif row.get('trigger') is not None:
-        c['4'] = dict(status='wait', reason=f"다음 거래일 장 시작 예약 매수 · 시가 ≤ {_money(row['max_entry'])}면 시가, "
-                                             f"아니면 {_money(row['max_entry'])} 지정가(당일)")
+        c['4'] = dict(status='wait', reason=f"다음 거래일 장 시작 예약 매수 · {rule_text(row.get('config'), row['max_entry'])[0]}")
     elif out in ('expired', 'reaction_fail'):
         c['4'] = dict(status='fail', reason='진입 조건 미성립')
     else:
         c['4'] = dict(status='wait', reason='반응 봉 다음 날 장 시작 예약 매수')
     hold = RULES['hold_days']
+    manage = rule_text(row.get('config'))[1]
     if out == 'holding':
         c['5'] = dict(status='pass', reason=f"보유 {row['days_held']}거래일째 · 평가 {row['unrealized'] * 100:+.1f}% · "
-                                             f"종가 < {_money(row['stop'])}면 다음 날 시가 매도 · 1차 목표 {_money(row['t1'])} 지정가 · 최대 {hold}거래일")
+                                             f"손절 {_money(row['stop'])} · 1차 목표 {_money(row['t1'])} · {manage}")
     elif out == 'entered':
-        why = {'stop': '종가 손절', 't1': '1차 목표', 'time': f'{hold}거래일 만기'}.get(row.get('exit_reason'), row.get('exit_reason'))
+        why = {'stop': '종가 손절', 't1': '1차 목표', 't2': '2차 목표', 'time': f'{hold}거래일 만기'}.get(row.get('exit_reason'), row.get('exit_reason'))
         c['5'] = dict(status='pass', reason=f"{row['exit_session']} {why} 청산 · {row['ret'] * 100:+.1f}%")
     else:
-        c['5'] = dict(status='wait', reason=f'진입 후 종가 손절(다음 날 시가 매도) · 1차 목표 지정가 · 최대 {hold}거래일')
+        c['5'] = dict(status='wait', reason=f'진입 후 {manage}')
     return c
 
 
