@@ -13,10 +13,10 @@ import math
 from .price_map import TickerMap, zones, containing
 
 RULES = dict(
-    version='stage-v2',
+    version='stage-v2.1',
     # stage-v2 (2026-12-09, the one development revision): exit = initial stop or 20 sessions.
     exit_mode='stop_20d', hold_days=20,
-    stop_buffer_atr=0.5, required_rr=2.0,
+    stop_buffer_atr=0.5, required_rr=1.5,  # 2026-12-10: relaxed from 2.0 (user decision)
     reaction_window=10, trigger_window=3,
     reaction_volume=1.2, reaction_close_position=0.6, volume_average=20,
     rsi_floor=30.0,

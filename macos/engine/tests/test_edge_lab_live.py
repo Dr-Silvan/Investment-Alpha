@@ -37,7 +37,7 @@ class LiveViewTests(unittest.TestCase):
             stage, plan = app_document(self.view, sid, close)
             json.dumps([stage, plan], allow_nan=False)
             self.assertIn(stage['stage'], range(6))
-            self.assertEqual(stage['version'], 'stage-v2')
+            self.assertEqual(stage['version'], 'stage-v2.1')
             self.assertEqual(set(stage['current_conditions']) >= {'0', '1'}, True)
             if plan['status'] == 'valid':
                 self.assertEqual(stage['lifecycle'], 'Active')
