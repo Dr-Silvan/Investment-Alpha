@@ -9,9 +9,9 @@ from dataclasses import asdict
 import json
 from pathlib import Path
 
-from .stages import RULES, TickerData, run_episode
+from .stages import MAX_REACTION, RULES, TickerData, reaction_window, run_episode
 
-LOOKBACK = RULES['reaction_window'] + RULES['hold_days'] + 5
+LOOKBACK = MAX_REACTION + RULES['hold_days'] + 5
 VALIDATION = ('S&P 600 소형주 확인(2026-12-10, 같은 종목 무작위 진입 대비): Discount 50 +1.0%p, '
               'Discount 200 +0.7%p, Swing AVWAP(변동성 3% 이상) +0.7%p, 터치 +0.2~0.4%p. 이미 본 자료로 고른 규칙이라 '
               '실시간 기록으로 다시 확인해야 합니다. Harmonics는 무작위 이하라 참고 표시만. 연구용 참고 정보입니다.')
@@ -19,7 +19,7 @@ PRINCIPLES = [
     '0 환경: 시장(SPY 200일선·EMA21/50)과 종목 EMA21/50/89 배열로 A·B·C 등급. 막지 않고 비중만 조절',
     '1 신호: Discount 50/200, Swing AVWAP, Harmonics의 매수 후보',
     '2 자리: 근거 2개 이상 겹친 손절 구간(0.5~2 ATR 아래)과 첫 강한 목표 구간, 손익비 1.5:1 이상',
-    '3 반응: 10거래일 안에 반전 봉 + 거래량 20일 평균 1.2배 이상(역추세형은 RSI 회복, Discount는 박스 상단 회복). '
+    '3 반응: 10거래일(Discount 50/200은 15거래일) 안에 반전 봉 + 거래량 20일 평균 1.2배 이상(역추세형은 RSI 회복, Discount는 박스 상단 회복). '
     'Discount는 반응 봉 거래량 1.5배 미만, Swing AVWAP은 ATR이 가격의 3% 이상일 때만',
     '4 진입: 반응 봉 다음 날 장 시작 예약 매수. 시가가 매수 상한 이하면 시가, 넘으면 상한 지정가(당일만)',
     '5 관리: 종가가 손절선 아래면 다음 날 시가 매도 · 1차 목표 지정가 전부 매도 · 최대 60거래일',
@@ -31,7 +31,7 @@ STATUS = {
     'missed': '놓침 · 매수 상한까지 내려오지 않음',
     'reaction_fail': '반응 봉 뒤 조건 미달',
     'invalidated': '무효 · 손절선 아래 종가',
-    'expired': '만료 · 10거래일 안에 반응 봉 없음',
+    'expired': '만료 · 기간 안에 반응 봉 없음',
 }
 REASON = {
     'no_stop_zone': '손절 근거 구간 없음(0.5~2 ATR 아래, 근거 2개 이상)',
@@ -174,7 +174,7 @@ def describe(ep, data):
     if ep.outcome in ('reaction_fail', 'missed') and ep.note:
         text = f"{text} · {reason_text(ep.note)}"
     if ep.outcome == 'watching':
-        left = ep.signal + RULES['reaction_window'] - (len(data.bars) - 1)
+        left = ep.signal + reaction_window(ep.strategy) - (len(data.bars) - 1)
         if ep.trigger is not None:
             text = f'3단계 · 반응 봉 확인, 다음 거래일 장 시작 매수 (상한 ${ep.trigger:,.2f})'
         elif ep.stop is not None:
@@ -481,9 +481,9 @@ def _conditions(row, grade, session):
     elif reacted:
         c['3'] = dict(status='pass', reason=f"{reacted} 반응 봉 (거래량·종가 위치·회복·전략 제한 충족)")
     elif out == 'expired':
-        c['3'] = dict(status='fail', reason='10거래일 안에 반응 봉 없음')
+        c['3'] = dict(status='fail', reason=f"{reaction_window(row['strategy'])}거래일 안에 반응 봉 없음")
     else:
-        c['3'] = dict(status='wait', reason='10거래일 안에 반응 봉 대기')
+        c['3'] = dict(status='wait', reason=f"{reaction_window(row['strategy'])}거래일 안에 반응 봉 대기")
     if row.get('entry_session'):
         c['4'] = dict(status='pass', reason=f"{row['entry_session']} 매수 {_money(row['entry'])} (상한 {_money(row['max_entry'])})")
     elif out == 'missed':

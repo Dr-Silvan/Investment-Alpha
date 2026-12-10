@@ -1,6 +1,7 @@
 import unittest
 
 from edge_lab.more_trades import limit_fill
+from edge_lab.stages import V2, reaction_window
 
 
 def bar(o, h, l, c):
@@ -23,6 +24,15 @@ class LimitFillTests(unittest.TestCase):
     def test_expires(self):
         bars = [bar(10, 10, 10, 10)] + [bar(10, 10.2, 9.8, 10)] * 6
         self.assertEqual(limit_fill(bars, 0, 9.5, 9.0, 5), (None, 'unfilled'))
+
+
+class ReactionWindowTests(unittest.TestCase):
+    def test_discount_waits_15_sessions(self):
+        self.assertEqual(reaction_window('Discount 200'), 15)
+        self.assertEqual(reaction_window('Discount 50'), 15)
+        self.assertEqual(reaction_window('Discount 200 터치'), 10)
+        self.assertEqual(reaction_window('Swing AVWAP'), 10)
+        self.assertEqual(reaction_window('Discount 200', V2), 10)
 
 
 if __name__ == '__main__':

@@ -6,7 +6,7 @@ can switch a toggle and recount instantly. The plan-changing choices are traded 
 stop window on/off x entry (limit1, open, limit3) x exit (A, B, C) x stop on/off = 36 combinations.
 
 Same rules as edge_lab.stages run_episode_v3 / edge_lab.rescore: first reaction bar within 10
-sessions, plan at its close (edge_lab.planning), 10bps per side, 60-session cap. Excess = return
+sessions (15 for Discount 50/200), plan at its close (edge_lab.planning), 10bps per side, 60-session cap. Excess = return
 minus the same ticker's mean open-to-close return over the same holding length (rescore.bench_curve).
 Repeated signals that share a reaction bar count once.
 
@@ -28,9 +28,9 @@ from pathlib import Path
 from . import operating, plans
 from .planning import plan_at
 from .rescore import bench_curve, reaction
-from .stages import TickerData
+from .stages import TickerData, reaction_window
 
-VERSION = 'trade-book-1'
+VERSION = 'trade-book-2'  # stage-v3.1: Discount 50/200 reaction window 15
 STRATEGIES = operating.STRATEGIES
 ENTRIES = ('limit1', 'open', 'limit3')
 EXITS = ('A', 'B', 'C')
@@ -61,7 +61,7 @@ def ticker_trades(data, signals):
         s = sig['strategy']
         if s not in STRATEGIES:
             continue
-        r = reaction(data, sig)
+        r = reaction(data, sig, reaction_window(s))
         if r is None or r + 1 + plans.MAX_HOLD >= len(bars) or (s, r) in seen:
             continue
         seen.add((s, r))

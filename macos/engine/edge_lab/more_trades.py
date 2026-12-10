@@ -69,7 +69,7 @@ def trade(bars, bench, e, price, plan):
 
 def dip_reaction(data, group, window):
     """The dip's stage-v3 trade with a reaction window of `window` sessions (as stage_stats.dip_episodes)."""
-    rules = dict(RULES, reaction_window=window)
+    rules = dict(RULES, reaction_window=window, reaction_windows={})
     eps = [run_episode(data, sig, rules) for sig in group]
     if any(ep.outcome == 'incomplete' for ep in eps):
         return 'incomplete', None

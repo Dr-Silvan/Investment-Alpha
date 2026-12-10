@@ -213,7 +213,7 @@ enum StudioText {
     static func stages(_ strategy:String,_ c:OpConfig)->[(String,String)] {
         var s2="근거 2개 이상 겹친 손절 구간"+(c.stop_window ? "(진입 0.5~2 ATR 아래)":"(3 ATR 안 어디든)")+" · 6 ATR 안 첫 강한 구간까지 목표 · 손익비 "+(c.rr2 ? "2":"1.5")+" 이상"
         if c.strong_target {s2+=" · 목표 근거 3개 이상만"}
-        var s3="10거래일 안 반전 봉 + 거래량 1.2배 이상, 그 종가로 계획 다시 계산"
+        var s3=(strategy.hasPrefix("Discount") && !strategy.hasSuffix("터치") ? "15":"10")+"거래일 안 반전 봉 + 거래량 1.2배 이상, 그 종가로 계획 다시 계산"
         if c.reaction_volume {s3+=" · 반응 봉 거래량 1.5배 미만"}
         if c.volatility {s3+=" · ATR이 가격의 3% 이상"}
         let s5=(c.stop ? "종가 손절 → 다음 날 시가 매도 · ":"손절 없음 · ")+(exit[c.exit] ?? c.exit)+" · 최대 60거래일"
