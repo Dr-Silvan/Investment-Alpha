@@ -22,14 +22,15 @@ from ..stats import cluster_bootstrap_ci
 DELIST = {'cash': None, 'minus30': -0.30, 'minus100': -1.0}
 
 
-def forward_returns(panel, horizon, cost=0.0015, delist='cash'):
-    """R[i, j] = return of buying open i+1 and selling open i+1+H.
+def forward_returns(panel, horizon, cost=0.0015, delist='cash', entry='open'):
+    """R[i, j] = return of buying open i+1 (entry='close': the close of i, a
+    market-on-close order on the signal day) and selling open i+1+H.
     If prices stop before the exit (delisting), use the last close and then
     apply the delist rule."""
     o, c = panel.open, panel.close
     n = len(o)
     R = np.full(o.shape, np.nan)
-    entry = o[1:n - horizon]
+    entry = o[1:n - horizon] if entry == 'open' else c[:n - 1 - horizon]
     exit_ = o[1 + horizon:]
     R[:n - 1 - horizon] = exit_ / entry * (1 - cost) / (1 + cost) - 1
     # delisted inside the window: last close in window
