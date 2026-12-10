@@ -53,6 +53,17 @@ def market_regime_from(path):
             for b, c, a, m, s in zip(bars, closes, e21, e50, s200) if s is not None}
 
 
+TOUCH_GAP = 10  # sessions; equals the stage-v2 reaction window
+TOUCH = ('Discount 50 터치', 'Discount 200 터치')
+
+
+def rsi_bucket(rsi):
+    """Signal-day RSI(14) in steps of ten: 'rsi:<30', 'rsi:30-40', 'rsi:40-50', 'rsi:50+'."""
+    if rsi is None:
+        return None
+    return 'rsi:<30' if rsi < 30 else 'rsi:30-40' if rsi < 40 else 'rsi:40-50' if rsi < 50 else 'rsi:50+'
+
+
 def all_signals(data, since=200):
     """Every buy candidate (Discount 50/200, Swing AVWAP, Harmonics) at or after index `since`.
 
@@ -63,12 +74,25 @@ def all_signals(data, since=200):
     from discount_signals import evaluate as discount
     from signals import evaluate as swing
     found = []
+    last_touch = {}
     for i, day in enumerate(discount(data.objs)):
         if i < since:
             continue
         for e in day['events']:
             if e['kind'] == 'BUY_CANDIDATE':
-                found.append(dict(strategy=f"Discount {e['period']}", index=i, top=e['top'], bottom=e['bottom']))
+                found.append(dict(strategy=f"Discount {e['period']}", index=i, top=e['top'], bottom=e['bottom'],
+                                  rsi=data.rsi(i)))
+        # Research variant 'Discount N 터치': the low reaches the zone top (the previous N-day low),
+        # any RSI. Touches within the reaction window of the last one belong to the same episode.
+        for layer in day['layers']:
+            top = layer.get('top')
+            if top is None or not data.bars[i]['low'] <= top:
+                continue
+            name = f"Discount {layer['period']} 터치"
+            if i - last_touch.get(name, -10**9) <= TOUCH_GAP:
+                continue
+            last_touch[name] = i
+            found.append(dict(strategy=name, index=i, top=top, bottom=layer['bottom'], rsi=data.rsi(i)))
     for i, row in enumerate(swing(data.objs, calculate(data.objs))):
         if i >= since and row.get('event') == 'BUY_CANDIDATE':
             found.append(dict(strategy='Swing AVWAP', index=i, vwap=row.get('vwap')))
@@ -327,7 +351,10 @@ def stage_view(bars, market_path=None, with_stats=False):
         view['stats'] = dict(start=data.dates[200], end=data.dates[-1], stats=finish(total),
                              by_gauge=finish_gauge(total),
                              gauge=dict(votes=votes, keys=list(keys_of(votes))),
-                             cases=ticker_cases(data, signals))
+                             cases=ticker_cases(data, signals),
+                             by_rsi=finish_gauge(total, split='_rsi'),
+                             rsi=dict(today=data.rsi(last), signal={r['strategy']: signals_by_episode.get(id(ep), {}).get('rsi')
+                                                                     for _, ep in best.values() for r in [asdict(ep)]}))
     return view
 
 
@@ -439,7 +466,7 @@ def _context_lines(chart, view, name):
     zone (the document's own period for Discount 50/200, otherwise 50), since a new Stage 1 can
     come from either strategy."""
     chart['avwap'] = view.get('avwap')
-    period = name.split()[-1] if name and name.startswith('Discount') else '50'
+    period = name.split()[1] if name and name.startswith('Discount') else '50'
     chart['discount'] = (view.get('discount') or {}).get(period)
     chart['discount_period'] = int(period)
     return chart
@@ -465,6 +492,12 @@ def app_document(view, strategy_id, close):
                      summary='다른 전략을 선택해 단계를 확인하세요')
         return stage, hold_plan
     row = next((r for r in view.get('items', []) if r['strategy'] == name), None)
+    touch = next((r for r in view.get('items', []) if r['strategy'] == f'{name} 터치'), None)
+    # The Discount document falls back to the touch variant when it is the live (or only) episode.
+    live = ('watching', 'holding')
+    if touch and (row is None or (touch['outcome'] in live and row['outcome'] not in live)):
+        row, name = touch, touch['strategy']
+        base['strategy'] = name
     cond = _conditions(row, grade, session)
     if row is None or row['outcome'].startswith('stage2_fail') or row['outcome'] in ('expired', 'missed', 'invalidated', 'entered'):
         level, peak = 0, 0 if row is None else min(row['stage'] + (row['outcome'] == 'entered'), 5)

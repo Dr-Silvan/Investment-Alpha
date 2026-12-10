@@ -24,7 +24,7 @@ RULES = dict(
     cost_bps=10,
     score_lookback=10, adx_floor=20.0,
 )
-REVERSAL = ('Discount 50', 'Discount 200', 'Harmonics')
+REVERSAL = ('Discount 50', 'Discount 200', 'Discount 50 터치', 'Discount 200 터치', 'Harmonics')
 TREND = ('Swing AVWAP',)
 
 

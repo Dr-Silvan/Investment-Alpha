@@ -11,7 +11,7 @@ from pathlib import Path
 
 from .live import STATUS, stage_view
 
-STRATEGIES = ('Discount 50', 'Discount 200', 'Swing AVWAP', 'Harmonics')
+STRATEGIES = ('Discount 50', 'Discount 200', 'Discount 50 터치', 'Discount 200 터치', 'Swing AVWAP', 'Harmonics')
 STAGE_NAME = {1: '신호', 2: '자리·손익비', 3: '반응 봉', 4: '진입', 5: '관리'}
 
 
