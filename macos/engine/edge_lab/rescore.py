@@ -32,8 +32,9 @@ import numpy as np
 from . import plans
 from .candidates import NAMES as NEW, new_signals, rs_percentiles
 from .levels import Evidence, cluster
-from .stages import TickerData, is_reaction, run_episode
+from .stages import TickerData, V2, is_reaction, run_episode
 from .stage_stats import plan_trade
+from .planning import Context, blocked, extras
 
 ENTRIES = ('open', 'limit1', 'limit3')
 EXITS = ('A', 'B', 'C')
@@ -55,73 +56,6 @@ FILTERS = {
     'Swing AVWAP': dict(atr_pct_min=0.03),
 }
 
-
-def blocked(data, sig, r, f):
-    """Name of the first limit the signal fails, or None."""
-    i, bars = sig['index'], data.bars
-    ret60 = bars[i]['close'] / bars[i - 60]['close'] - 1 if i >= 60 else None
-    if 'ret60_min' in f and (ret60 is None or ret60 < f['ret60_min']):
-        return 'filter:ret60_min'
-    if 'ret60_max' in f and (ret60 is None or ret60 > f['ret60_max']):
-        return 'filter:ret60_max'
-    rsi = data.rsi(i)
-    if 'rsi_max' in f and (rsi is None or rsi > f['rsi_max']):
-        return 'filter:rsi_max'
-    if 'rsi_min' in f and (rsi is None or rsi < f['rsi_min']):
-        return 'filter:rsi_min'
-    if 'atr_pct_min' in f:
-        atr = data.atr(r)
-        if not atr or atr / bars[r]['close'] < f['atr_pct_min']:
-            return 'filter:atr_pct_min'
-    avg = data.vol_avg[r]
-    if 'reaction_volume_max' in f and (not avg or bars[r]['volume'] >= f['reaction_volume_max'] * avg):
-        return 'filter:reaction_volume_max'
-    return None
-PERIODS = (('17-19', '2017', '2019'), ('20-22', '2020', '2022'), ('23-26', '2023', '2026'))
-
-
-class Context:
-    def __init__(self, data):
-        from discount_signals import evaluate
-        self.data = data
-        self.layers = [{l['period']: l for l in day['layers']} for day in evaluate(data.objs)]
-
-    def toward_premium(self, d, period, share):
-        l = self.layers[d].get(period) if d < len(self.layers) else None
-        if not l or l.get('top') is None or l.get('premium_bottom') is None or not l['premium_bottom'] > l['top']:
-            return None
-        return l['top'] + share * (l['premium_bottom'] - l['top'])
-
-
-def extras(ctx, sig, r):
-    """(levels, required family) for the strategy of sig at reaction bar r."""
-    s, bars = sig['strategy'], ctx.data.bars
-    if s == 'Swing AVWAP':
-        out = [('avwap', 'AVWAP', sig.get('vwap'))]
-        p = ctx.toward_premium(r, 50, 0.75)
-        if p:
-            out.append(('range', '75% to premium', p))
-        return out, None
-    if s.startswith('Discount'):
-        out = [('discount', 'zone top', sig.get('top')), ('discount', 'zone bottom', sig.get('bottom'))]
-        i = sig['index']
-        hi_k = max(range(max(0, i - 60), i + 1), key=lambda k: bars[k]['high'])
-        out += [('gap', 'before gap down', bars[k - 1]['close']) for k in range(hi_k + 1, r + 1)
-                if bars[k]['open'] < bars[k - 1]['low']]
-        period = int(s.split()[1])
-        for share in (0.5, 0.7):
-            p = ctx.toward_premium(r, period, share)
-            if p:
-                out.append(('range', f'{int(share * 100)}% to premium', p))
-        return out, None
-    if s == 'Harmonics':
-        out = [('harmonic', 'PRZ low', sig.get('prz_low')), ('harmonic', 'PRZ high', sig.get('prz_high'))]
-        if sig.get('xad'):
-            out.append(('harmonic', 'X', sig['xad'][0]))
-        return out, None
-    if s in NEW:
-        return [('anchor', n, p) for n, p in sig['anchors']], 'anchor'
-    return [], None
 
 
 def reaction(data, sig):
@@ -169,7 +103,7 @@ def ticker_rows(data, signals, confirm=1, patterns=True, window=(plans.STOP_MIN,
         seen.add((s, r))
         year = bars[r + 1]['date'][:4]
         if s not in NEW:
-            ep = run_episode(data, sig)
+            ep = run_episode(data, sig, V2)
             if ep.reaction is not None and ep.stop is not None and ep.t1 is not None:
                 e = ep.reaction + 1
                 res = plan_trade(bars, e, bars[e]['open'], ep.stop, ep.t1) if e < len(bars) else None

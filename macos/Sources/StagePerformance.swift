@@ -87,10 +87,10 @@ private struct StagePerformancePanel:View {
     static let meaning=[
         "기준선 · 모든 거래일에 다음 날 시가로 샀을 때",
         "매수 후보 신호 다음 날 시가로 샀을 때",
-        "자리·손익비 1.5:1을 통과한 신호, 다음 날 시가로 샀을 때",
-        "반응 봉이 확인된 뒤 다음 날 시가로 샀을 때",
-        "반응 봉 고가 돌파로 실제 진입한 가격에서",
-        "진입 후 손절선 또는 20거래일 보유로 청산한 결과"]
+        "근거 구간 손절·목표와 손익비 1.5:1이 잡힌 신호, 다음 날 시가로 샀을 때",
+        "반응 봉과 전략별 제한을 통과한 뒤 다음 날 시가로 샀을 때",
+        "다음 날 장 시작 예약 매수(상한 이하)로 실제 산 가격에서",
+        "종가 손절·1차 목표 지정가·최대 60거래일로 청산한 결과"]
     /// 선착순 결과 applies to stages 2–4 (the plan's stop and T1 exist there).
     var planOn:Bool {withPlan && (2...4).contains(stage)}
     func horizon(_ s:Int)->String {s==5 ? "rule":(planOn && s==stage ? "plan":String(days))}
@@ -207,9 +207,9 @@ private struct StagePerformancePanel:View {
                     .popover(isPresented:$showNarrative,arrowEdge:.trailing) {NarrativeView(sections:narrative())}
             }
             if stage<5 && !planOn {Picker("보유 기간",selection:$days) {ForEach([2,10,20],id:\.self){Text("\($0)거래일").tag($0)}}.pickerStyle(.segmented)}
-            Toggle(isOn:$withPlan) {Text("선착순 결과 · 손절·1차 목표·20일 중 먼저 닿은 것으로 청산").font(.callout.weight(.semibold))}
+            Toggle(isOn:$withPlan) {Text("계획대로 결과 · 종가 손절·1차 목표·60일 중 먼저 온 것으로 청산").font(.callout.weight(.semibold))}
                 .toggleStyle(.checkbox)
-            if withPlan && !planOn {Text("선착순 결과는 손절·목표가 정해지는 Stage 2~4에서만 볼 수 있습니다.").font(.callout).foregroundStyle(Desk.yellow)}
+            if withPlan && !planOn {Text("계획대로 결과는 손절·목표가 정해지는 Stage 2~4에서만 볼 수 있습니다.").font(.callout).foregroundStyle(Desk.yellow)}
             if let r=rsiNow {
                 Toggle(isOn:$withRSI) {
                     Text("RSI 같은 구간만 · 신호일 RSI \(Int(r.rounded())) → \(Self.rsiText(Self.rsiKey(r)))").font(.callout.weight(.semibold))
@@ -272,7 +272,7 @@ private struct FirstTouchBar:View {
             HStack(spacing:12) {
                 Label(String(format:"목표 먼저 %.0f%%",target*100),systemImage:"arrow.up.circle.fill").foregroundStyle(Desk.green)
                 Label(String(format:"손절 먼저 %.0f%%",stop*100),systemImage:"arrow.down.circle.fill").foregroundStyle(Desk.red)
-                Label(String(format:"20일 만료 %.0f%%",time*100),systemImage:"clock").foregroundStyle(Desk.ink)
+                Label(String(format:"60일 만료 %.0f%%",time*100),systemImage:"clock").foregroundStyle(Desk.ink)
             }.font(.callout.weight(.medium))
         }
     }
@@ -285,7 +285,7 @@ private struct StageCaseList:View {
     func pct(_ x:Double)->String {String(format:"%+.1f%%",x*100)}
     func result(_ c:StageCase)->(String,Color) {
         if let p=c.plan {
-            let how=["target":"목표 도달","stop":"손절","time":"20일 만료"][p.how] ?? p.how
+            let how=["target":"목표 도달","stop":"손절","time":"60일 만료"][p.how] ?? p.how
             return ("\(how) \(pct(p.ret))",p.ret>=0 ? Desk.green:Desk.red)
         }
         if let h=c.hold20 {return ("진입 없음 · 20일 보유 시 \(pct(h))",Desk.ink)}
@@ -406,7 +406,7 @@ extension StagePerformancePanel {
             return NarrativeLine(text:"손절·1차 목표를 지키면 평균 \(p2(mean))\(stop)예요 (\(c.n)건).",tone:tone)
         }
         let k=Int(((c.win ?? 0)*10).rounded())
-        if s==5 {return NarrativeLine(text:"손절 또는 20일 보유로 정리하면 평균 \(p2(mean)), 10번 중 약 \(k)번 이익이었어요 (\(c.n)건).",tone:tone)}
+        if s==5 {return NarrativeLine(text:"종가 손절·1차 목표·최대 60일로 정리하면 평균 \(p2(mean)), 10번 중 약 \(k)번 이익이었어요 (\(c.n)건).",tone:tone)}
         return NarrativeLine(text:"\(days)일 보유하면 과거 평균 \(p2(mean)), 10번 중 약 \(k)번 올랐어요 (\(c.n)건).",tone:tone)
     }
     /// Pooled cell of gauge 'c:buy-sell' keys with at least minBuy buy votes.
@@ -504,7 +504,7 @@ extension StagePerformancePanel {
             }
             if stop.count<2,let t=c.hit_t1,t>=0.5 {stop.append(NarrativeLine(text:"목표에 먼저 닿은 경우가 많았어요(\(p0(t))).",tone:.good))}
         } else if (2...4).contains(stage) {
-            stop.append(NarrativeLine(text:"'선착순 결과'를 켜면 손절선을 지켰을 때의 결과로 바꿔 볼 수 있어요.",tone:.plain))
+            stop.append(NarrativeLine(text:"'계획대로 결과'를 켜면 손절·목표를 지켰을 때의 결과로 바꿔 볼 수 있어요.",tone:.plain))
         }
         if !stop.isEmpty {out.append(NarrativeSection(title:"손절선",lines:Array(stop.prefix(2))))}
         // 4) This ticker, one or two lines.

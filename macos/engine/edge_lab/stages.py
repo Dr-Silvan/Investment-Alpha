@@ -13,9 +13,15 @@ import math
 from .price_map import TickerMap, zones, containing
 
 RULES = dict(
-    version='stage-v2.1',
+    # stage-v3 (2026-12-10, user decision after the S&P 500 rescore and the S&P 600 check):
+    # plan = edge_lab.planning (evidence zones, stop 0.5-2 ATR, first strong target, R:R >= 1.5),
+    # entry = the session after the reaction bar (open if <= max entry, else a 1-day limit there),
+    # exit = a close below the stop sells at the next open, T1 limit sells everything, 60-session cap.
+    version='stage-v3', plan='v3',
+    filters={'Discount 50': dict(reaction_volume_max=1.5), 'Discount 200': dict(reaction_volume_max=1.5),
+             'Swing AVWAP': dict(atr_pct_min=0.03)},
     # stage-v2 (2026-12-09, the one development revision): exit = initial stop or 20 sessions.
-    exit_mode='stop_20d', hold_days=20,
+    exit_mode='stop_20d', hold_days=60,
     stop_buffer_atr=0.5, required_rr=1.5,  # 2026-12-10: relaxed from 2.0 (user decision)
     reaction_window=10, trigger_window=3,
     reaction_volume=1.2, reaction_close_position=0.6, volume_average=20,
@@ -24,8 +30,10 @@ RULES = dict(
     cost_bps=10,
     score_lookback=10, adx_floor=20.0,
 )
+# stage-v2.1 as it ran in the app until 2026-12-10 (comparison rows in edge_lab.rescore).
 REVERSAL = ('Discount 50', 'Discount 200', 'Discount 50 터치', 'Discount 200 터치', 'Harmonics')
 TREND = ('Swing AVWAP',)
+V2 = dict(RULES, version='stage-v2.1', plan='v2', hold_days=20, filters={})
 
 
 @dataclass
@@ -60,6 +68,7 @@ class Episode:
     families: list = field(default_factory=list)
     support_sources: list = field(default_factory=list)
     target_sources: list = field(default_factory=list)
+    note: str = None                 # stage-v3: why no plan / why the entry did not fill
 
 
 class TickerData:
@@ -249,7 +258,108 @@ def is_reaction(data, signal, plan, d, signal_rsi, rules=RULES):
     return True
 
 
+def _apply(ep, plan):
+    ep._plan = plan
+    ep.stop, ep.t1, ep.t2, ep.rr = plan['stop'], plan['t1'], plan['t2'], plan['rr']
+    ep.strong = plan['strength'] >= 3
+    ep.zone_low, ep.zone_high = plan['stop_zone']['bottom'], plan['stop_zone']['top']
+    ep.support_sources = list(dict.fromkeys(plan['stop_zone']['sources']))
+    ep.target_sources = list(dict.fromkeys(plan['t1_zone']['sources']))
+
+
+def run_episode_v3(data, signal, rules=RULES, live=False):
+    """stage-v3. 1 signal -> 2 a plan exists at the signal close (shown, not a gate: the trade is
+    planned at the reaction bar, as tested) -> 3 the first reaction bar within 10 sessions, the
+    strategy's limits and a plan at its close -> 4 the next session: buy at the open when it is at or
+    under the max entry, else a limit there for that session -> 5 exit A."""
+    from . import plans
+    from .planning import blocked, plan_at
+    i, bars = signal['index'], data.bars
+    ep = Episode(data.ticker, signal['strategy'], i, data.dates[i], grade=data.grade(i))
+    p2, why2 = plan_at(data, signal, i)
+    ep._p2 = p2
+    if p2 is not None:
+        ep.stage = 2
+        _apply(ep, p2)
+        ep.max_entry = plans.max_entry(p2)
+    else:
+        ep.note = why2
+    window_end = i + rules['reaction_window']
+    last = min(len(bars) - 1, window_end)
+    if last < window_end and not live:
+        ep.outcome = 'incomplete'
+        return ep
+    rsi0 = data.rsi(i)
+    for d in range(i + 1, last + 1):
+        if not is_reaction(data, signal, None, d, rsi0, rules):
+            continue
+        ep.reaction = d
+        f = rules.get('filters', {}).get(signal['strategy'], {})
+        why = blocked(data, signal, d, f) if f else None
+        p3 = None
+        if why is None:
+            p3, why = plan_at(data, signal, d, f)
+        ep._p3 = p3
+        if p3 is None:
+            ep.outcome, ep.note = 'reaction_fail', why
+            return ep
+        ep.stage = 3
+        _apply(ep, p3)
+        ep.note = None
+        ep.max_entry = ep.trigger = plans.max_entry(p3)
+        ep.deadline = d + 1
+        if d + 1 >= len(bars):
+            ep.outcome = 'watching' if live else 'incomplete'
+            return ep
+        got, why = plans.enter(bars, d, p3, 'limit1')
+        if got is None:
+            ep.outcome, ep.note = 'missed', why
+            return ep
+        e, price = got
+        ep.stage = 4
+        ep.entry_index, ep.entry_session, ep.entry = e, data.dates[e], price
+        ep.outcome = 'entered'
+        manage_v3(data, ep, p3, rules)
+        if live and ep.outcome == 'open_at_end':
+            ep.outcome = 'holding'
+        return ep
+    if live and last < window_end:
+        ep.outcome = 'watching'
+        now, why = plan_at(data, signal, last)  # show today's plan while waiting
+        if now is not None:
+            ep.stage = 2
+            _apply(ep, now)
+            ep.max_entry, ep.note = plans.max_entry(now), None
+        elif ep.stop is None:
+            ep.note = why
+    else:
+        ep.outcome = 'expired'
+    return ep
+
+
+def manage_v3(data, ep, plan, rules=RULES):
+    """Exit A: a close below the stop sells at the next open, T1 limit sells everything,
+    sell at the close after 60 sessions. Ends 'open_at_end' while the history runs out first."""
+    from . import plans
+    bars, e = data.bars, ep.entry_index
+    room = len(bars) - 1 - e
+    res = plans.simulate(bars, e, ep.entry, plan, 'A', max_hold=min(plans.MAX_HOLD, room))
+    if res is None or (res['capped'] and room < plans.MAX_HOLD):
+        ep.outcome = 'open_at_end'
+        return
+    x = e + res['held']
+    ep.exit_session, ep.hold, ep.ret = data.dates[x], res['held'] + 1, res['ret']
+    ep.exit_reason = {'target': 't1', 'stop': 'stop', 'time': 'time'}.get(res['how'], res['how'])
+    ep.r_multiple = (ep.ret * ep.entry) / (ep.entry - ep.stop) if ep.entry > ep.stop else None
+
+
 def run_episode(data, signal, rules=RULES, live=False):
+    if rules.get('plan') == 'v3':
+        return run_episode_v3(data, signal, rules, live)
+    return run_episode_v2(data, signal, rules, live)
+
+
+def run_episode_v2(data, signal, rules=RULES, live=False):
     """Stages 1-4 for one buy candidate on session index i, then management.
 
     live=True evaluates up to the last available session instead of requiring the

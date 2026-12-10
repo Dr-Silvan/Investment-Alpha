@@ -123,4 +123,5 @@ def cluster(levels, atr, width=ZONE_ATR):
     if group:
         out.append(group)
     return [dict(bottom=g[0][2], top=g[-1][2], strength=strength(g),
-                 families=sorted({m[0] for m in g}), sources=[m[1] for m in g]) for g in out]
+                 families=sorted({m[0] for m in g}), sources=[m[1] for m in g],
+                 members=[(m[0], m[1], m[2]) for m in g]) for g in out]

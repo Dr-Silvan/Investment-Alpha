@@ -37,7 +37,7 @@ class LiveViewTests(unittest.TestCase):
             stage, plan = app_document(self.view, sid, close)
             json.dumps([stage, plan], allow_nan=False)
             self.assertIn(stage['stage'], range(6))
-            self.assertEqual(stage['version'], 'stage-v2.1')
+            self.assertEqual(stage['version'], 'stage-v3')
             self.assertEqual(set(stage['current_conditions']) >= {'0', '1'}, True)
             if plan['status'] == 'valid':
                 self.assertEqual(stage['lifecycle'], 'Active')
@@ -46,7 +46,7 @@ class LiveViewTests(unittest.TestCase):
         self.assertEqual((stage['stage'], plan['status']), (0, 'unavailable'))
 
     def test_chart_bands_are_clusters(self):
-        cut = self.bars[:-220]  # a Swing AVWAP episode at Stage 2 on this date
+        cut = self.bars[:-170]  # Discount 50 episodes at Stage 2 on this date (stage-v3 plan zones)
         view, close, seen = stage_view(cut), cut[-1]['close'], 0
         for sid in STRATEGY_OF:
             stage, _ = app_document(view, sid, close)
@@ -57,7 +57,7 @@ class LiveViewTests(unittest.TestCase):
                 self.assertIn(b['kind'], ('support', 'target', 'resistance'))
                 self.assertLessEqual(b['low'], b['high'])
                 if b['families']:
-                    self.assertGreaterEqual(len(b['families']), 2)
+                    self.assertGreaterEqual(len(b['families']), 1)  # strength may come from two Fibonacci legs
                     self.assertTrue(all(b['low'] - 1e-9 <= m['price'] <= b['high'] + 1e-9 for m in b['members']))
         self.assertGreater(seen, 0)
 
@@ -197,3 +197,23 @@ class StopStudyTradeTests(unittest.TestCase):
         ret, how = trade(bars, 0, 100, None, None, days=20, cost_bps=0)
         self.assertEqual(how, 'time')
         self.assertAlmostEqual(ret, 0.0)
+
+
+class StageV3Tests(unittest.TestCase):
+    def test_episodes_follow_the_v3_plan(self):
+        from edge_lab.live import all_signals
+        from edge_lab.stages import TickerData, run_episode
+        data = TickerData('AMZN', bars('AMZN'), {})
+        allowed = {'incomplete', 'expired', 'reaction_fail', 'missed', 'entered', 'open_at_end'}
+        entered = 0
+        for sig in all_signals(data, 200):
+            ep = run_episode(data, sig)
+            self.assertIn(ep.outcome, allowed)
+            if ep.outcome == 'entered':
+                entered += 1
+                self.assertIn(ep.exit_reason, ('t1', 'stop', 'time'))
+                self.assertLessEqual(ep.hold, 61)
+                self.assertLess(ep.stop, ep.entry)
+                self.assertLessEqual(ep.entry, ep.max_entry + 1e-9)
+                self.assertEqual(ep.entry_index, ep.reaction + 1)
+        self.assertGreater(entered, 0)

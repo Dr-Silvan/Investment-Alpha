@@ -4,7 +4,7 @@ from datetime import date, timedelta
 import numpy as np
 
 from edge_lab.price_map import TickerMap, pivots, profile, zones
-from edge_lab.stages import Episode, RULES, manage
+from edge_lab.stages import Episode, RULES, V2, manage
 
 V1 = dict(RULES, exit_mode='targets')
 
@@ -140,7 +140,7 @@ class StopHoldTests(unittest.TestCase):
         data = FakeData(rows)
         ep = Episode('T', 's', 0, data.dates[0], stop=95.0, t1=110.0)
         ep.entry_index, ep.entry = 1, 100.0
-        manage(data, ep, dict(RULES, cost_bps=0))
+        manage(data, ep, dict(V2, cost_bps=0))
         return ep
 
     def test_holds_twenty_sessions_through_targets(self):
