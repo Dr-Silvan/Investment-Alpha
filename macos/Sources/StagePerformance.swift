@@ -91,8 +91,8 @@ private struct StagePerformancePanel:View {
         "반응 봉과 전략별 제한을 통과한 뒤 다음 날 시가로 샀을 때",
         "다음 날 장 시작 예약 매수(상한 이하)로 실제 산 가격에서",
         "종가 손절·1차 목표 지정가·최대 60거래일로 청산한 결과"]
-    /// 선착순 결과 applies to stages 2–4 (the plan's stop and T1 exist there).
-    var planOn:Bool {withPlan && (2...4).contains(stage)}
+    /// 계획대로 결과 applies to stages 1–4 (Stage 1: reference plan) (the plan's stop and T1 exist there).
+    var planOn:Bool {withPlan && (1...4).contains(stage)}
     func horizon(_ s:Int)->String {s==5 ? "rule":(planOn && s==stage ? "plan":String(days))}
     func cell(_ table:StageStatTable?,_ s:Int)->StageStatCell? {table?[strategy]?[String(s)]?[horizon(s)]}
     /// Signal-day RSI of this strategy's latest episode (else today's), and its 10-point bucket key.
@@ -209,7 +209,7 @@ private struct StagePerformancePanel:View {
             if stage<5 && !planOn {Picker("보유 기간",selection:$days) {ForEach([2,10,20],id:\.self){Text("\($0)거래일").tag($0)}}.pickerStyle(.segmented)}
             Toggle(isOn:$withPlan) {Text("계획대로 결과 · 종가 손절·1차 목표·60일 중 먼저 온 것으로 청산").font(.callout.weight(.semibold))}
                 .toggleStyle(.checkbox)
-            if withPlan && !planOn {Text("계획대로 결과는 손절·목표가 정해지는 Stage 2~4에서만 볼 수 있습니다.").font(.callout).foregroundStyle(Desk.yellow)}
+            if withPlan && !planOn {Text("계획대로 결과는 손절·목표가 있는 Stage 1~4에서만 볼 수 있습니다.").font(.callout).foregroundStyle(Desk.yellow)}
             if let r=rsiNow {
                 Toggle(isOn:$withRSI) {
                     Text("RSI 같은 구간만 · 신호일 RSI \(Int(r.rounded())) → \(Self.rsiText(Self.rsiKey(r)))").font(.callout.weight(.semibold))
@@ -452,10 +452,12 @@ extension StagePerformancePanel {
         var decide:[NarrativeLine]=[]
         func risk(_ c:StageStatCell)->String {c.hit_stop.map{", 손절 먼저 \(p0($0))"} ?? ""}
         if (1...3).contains(stage),let n0=u.stats[strategy]?[String(stage)]?["20"]?.n,n0>0 {
-            let cur=stage>=2 ? u.stats[strategy]?[String(stage)]?["plan"]:nil
+            let cur=u.stats[strategy]?[String(stage)]?["plan"]
             let cm=cur?.mean ?? 0
             if let cur,let m=cur.mean {
-                decide.append(NarrativeLine(text:"지금 사면(지지 구간 계획대로): 평균 \(p2(m))\(risk(cur)) (\(cur.n)건)",tone:m>=0 ? .good:.bad))
+                let label:String=stage==1 ? "지금 사면(참고 계획대로)":"지금 사면(지지 구간 계획대로)"
+                let text:String=label+": 평균 \(p2(m))\(risk(cur)) (\(cur.n)건)"
+                decide.append(NarrativeLine(text:text,tone:m>=0 ? .good:.bad))
             } else {
                 decide.append(NarrativeLine(text:"지금은 손절·목표 계획이 기준을 못 넘어, 같은 잣대로 비교할 '지금 사면' 기록이 없어요.",tone:.note))
             }
@@ -509,7 +511,7 @@ extension StagePerformancePanel {
                 stop.append(NarrativeLine(text:"손절 없이 버텼다면 평균 \(p2(hm))였지만, 중간 흔들림이 커서 손절선에 걸리는 경우가 많았어요(평균 최대 하락 \(p2(hold?.draw ?? 0))).",tone:.note))
             }
             if stop.count<2,let t=c.hit_t1,t>=0.5 {stop.append(NarrativeLine(text:"목표에 먼저 닿은 경우가 많았어요(\(p0(t))).",tone:.good))}
-        } else if (2...4).contains(stage) {
+        } else if (1...4).contains(stage) {
             stop.append(NarrativeLine(text:"'계획대로 결과'를 켜면 손절·목표를 지켰을 때의 결과로 바꿔 볼 수 있어요.",tone:.plain))
         }
         if !stop.isEmpty {out.append(NarrativeSection(title:"손절선",lines:Array(stop.prefix(2))))}

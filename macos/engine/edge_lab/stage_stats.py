@@ -13,11 +13,12 @@ stage was reached:
 Every episode result (stages 1-5) is also split by the signal-day RSI(14) bucket
 (edge_lab.live.rsi_bucket): by_rsi[strategy][stage][days|'plan'|'rule'][bucket].
 
-Stages 2-4 also get key 'plan': the same entry traded with the episode's own plan
+Stages 1-4 also get key 'plan' (Stage 1: the signal-close plan or the reference plan, edge_lab.planning.zone_map): the same entry traded with the episode's own plan
 (stage-v3: edge_lab.planning, a close below the stop sells at the next open, T1 limit,
 60-session cap; stage-v2: stop / T1 / 20 sessions). Those cells add hit_t1 / hit_stop shares.
 
-Repeated candidates of a strategy within 10 sessions count once (episodes()).
+Repeated candidates of a strategy within 10 sessions are one dip, traded by its first episode to pass
+Stage 3 (dip_episodes()).
 Success = return after 10bps per side > 0. Overlapping trades are not removed, so
 these are descriptive rates, not a validation (see edge_lab stage_study for that).
 
@@ -37,7 +38,7 @@ from .stages import RULES, TickerData, run_episode
 
 HORIZONS = (2, 10, 20)
 STRATEGIES = ('Discount 50', 'Discount 200', 'Discount 50 터치', 'Discount 200 터치', 'Swing AVWAP', 'Harmonics')
-VERSION = 'stage-v3-stats-2'
+VERSION = 'stage-v3-stats-4'
 PLAN_DAYS = 20
 MIN_EXACT = 10  # exact gauge keys with fewer cases are dropped from the bundled file
 
@@ -111,18 +112,35 @@ def _trade(bars, e, price, ep, which, rules):
 EPISODE_GAP = 10  # sessions; the reaction window
 
 
-def episodes(signals, gap=EPISODE_GAP):
-    """One signal per dip: a strategy's candidate within `gap` sessions of its previous one is the
-    same episode (Discount rules repeat the candidate every day inside the zone)."""
-    last, out = {}, []
+def dips(signals, gap=EPISODE_GAP):
+    """Group a strategy's candidates into dips: a candidate within `gap` sessions of the previous one
+    belongs to the same dip (Discount rules repeat the candidate every day inside the zone)."""
+    last, groups = {}, {}
+    out = []
     for sig in sorted(signals, key=lambda x: x['index']):
         s = sig['strategy']
         if s in last and sig['index'] - last[s] <= gap:
-            last[s] = sig['index']
-            continue
+            groups[s].append(sig)
+        else:
+            groups[s] = [sig]
+            out.append(groups[s])
         last[s] = sig['index']
-        out.append(sig)
     return out
+
+
+def episodes(signals, gap=EPISODE_GAP):
+    """First candidate of each dip (kept for callers that only need one signal per dip)."""
+    return [g[0] for g in dips(signals, gap)]
+
+
+def dip_episodes(data, signals, rules=RULES):
+    """One (signal, episode) per dip, as the live system would trade it: every candidate is followed,
+    and the first episode to pass Stage 3 (earliest reaction bar) is the dip's trade; a dip with none
+    counts by its first candidate. Uses only what was known at each step."""
+    for group in dips(signals):
+        eps = [(sig, run_episode(data, sig, rules)) for sig in group]
+        passed = [x for x in eps if x[1].stage >= 3 and x[1].reaction is not None]
+        yield min(passed, key=lambda x: (x[1].reaction, x[0]['index'])) if passed else eps[0]
 
 
 def ticker_stats(data, signals, start=200, rules=RULES, gauge=False):
@@ -163,8 +181,7 @@ def ticker_stats(data, signals, start=200, rules=RULES, gauge=False):
                 put(s, 0, d, r)
             if gauge == 'full':  # every-day baseline split: costly, universe runs only
                 put(None, 0, d, r, i, all_strategies=True)
-    for sig in episodes(signals):
-        ep = run_episode(data, sig, rules)
+    for sig, ep in dip_episodes(data, signals, rules):
         if ep.outcome == 'incomplete':
             continue
         i = sig['index']
@@ -173,6 +190,10 @@ def ticker_stats(data, signals, start=200, rules=RULES, gauge=False):
         nxt = bars[i + 1]['open'] if i + 1 < len(bars) else None
         r3 = ep.reaction
         o3 = bars[r3 + 1]['open'] if r3 is not None and r3 + 1 < len(bars) else None
+        if rules.get('plan') == 'v3':  # Stage 1: the plan at the signal close, or the reference plan
+            from .planning import plan_trade as v3_trade, zone_map
+            p1 = getattr(ep, '_p2', None) or zone_map(data, sig, i)
+            put(ep.strategy, 1, 'plan', v3_trade(bars, i + 1, nxt, p1) if p1 and nxt else None, i)
         if ep.stage >= 2:
             put(ep.strategy, 2, 'plan', _trade(bars, i + 1, nxt, ep, '_p2', rules), i)
         if r3 is not None and ep.stage >= 3:
@@ -207,8 +228,7 @@ def ticker_cases(data, signals, rules=RULES, limit=25, before=5, after=25):
     trade from the furthest entry reached (4: actual entry, 3: after the reaction bar,
     2: after the signal) and a short close path (dates/closes) for a mini chart."""
     bars, out = data.bars, []
-    for sig in episodes(signals):
-        ep = run_episode(data, sig, rules)
+    for sig, ep in dip_episodes(data, signals, rules):
         if ep.outcome == 'incomplete':
             continue
         i = sig['index']
