@@ -445,30 +445,31 @@ extension StagePerformancePanel {
         }
         if let c=shown,c.n>0,c.n<30 {now.append(NarrativeLine(text:"건수가 적어(30건 미만) 우연일 수 있어요.",tone:.note))}
         out.append(NarrativeSection(title:"지금 숫자가 말하는 것",lines:now))
-        // 2) Buy now or wait: reach probability x later-stage mean (a missed stage counts as 0%).
+        // 2) Buy now or wait, per signal: E_now = mean(now); E_wait = P(now→k) × mean(k), a missed stage = no trade (0%).
+        // Uses the 선착순 (plan) cells on stages 2–4 whatever the checkbox, else the chosen days. P uses the '20' counts.
         var decide:[NarrativeLine]=[]
-        if (1...3).contains(stage),let cur=base,let cm=cur.mean,let n0=u.stats[strategy]?[String(stage)]?["20"]?.n,n0>0 {
-            decide.append(NarrativeLine(text:"지금 사면: 평균 \(p2(cm)) (\(cur.n)건)",tone:cm>=0 ? .good:.bad))
-            var best:(s:Int,ev:Double)?
+        func key(_ s:Int)->String {(2...4).contains(s) ? "plan":String(days)}
+        func risk(_ c:StageStatCell)->String {c.hit_stop.map{", 손절 먼저 \(p0($0))"} ?? ""}
+        if (1...3).contains(stage),let cur=u.stats[strategy]?[String(stage)]?[key(stage)],let cm=cur.mean,
+           let n0=u.stats[strategy]?[String(stage)]?["20"]?.n,n0>0 {
+            decide.append(NarrativeLine(text:"지금 사면: 신호 1번당 평균 \(p2(cm))\(risk(cur)) (\(cur.n)건)",tone:cm>=0 ? .good:.bad))
+            var best:(s:Int,ev:Double,c:StageStatCell)?
             for s in (stage+1)...4 {
-                let key=plan && (2...4).contains(s) ? "plan":String(days)
-                guard let c=u.stats[strategy]?[String(s)]?[key],c.n>=30,let m=c.mean,let ns=u.stats[strategy]?[String(s)]?["20"]?.n else {continue}
+                guard let c=u.stats[strategy]?[String(s)]?[key(s)],c.n>=30,let m=c.mean,let ns=u.stats[strategy]?[String(s)]?["20"]?.n else {continue}
                 let p=min(1,Double(ns)/Double(n0))
                 let ev=p*m
-                decide.append(NarrativeLine(text:"Stage \(Self.names[s])까지 기다리면: 도달 확률 \(p0(p)) × 평균 \(p2(m)) = 기대 \(p2(ev))",tone:.plain))
-                if ev>(best?.ev ?? -1) {best=(s,ev)}
+                decide.append(NarrativeLine(text:"Stage \(Self.names[s])까지 기다리면: 갈 확률 \(p0(p)), 가서 사면 평균 \(p2(m))\(risk(c)) → 신호 1번당 \(p2(ev))",tone:.plain))
+                if ev>(best?.ev ?? -1) {best=(s,ev,c)}
             }
             if let b=best {
                 let diff=b.ev-cm
-                if abs(diff)<0.002 {
-                    decide.append(NarrativeLine(text:"계산상 지금 사는 것과 기다리는 것의 차이는 거의 없었어요.",tone:.plain))
-                } else if diff>0 {
-                    decide.append(NarrativeLine(text:"계산상 Stage \(Self.names[b.s])까지 기다리는 쪽이 \(p2(diff))p 더 나았어요.",tone:.good))
-                } else {
-                    decide.append(NarrativeLine(text:"계산상 지금 사는 쪽이 \(p2(-diff))p 더 나았어요.",tone:.good))
-                }
-                decide.append(NarrativeLine(text:"기다리다 그 단계에 못 가면 사지 않은 것(0%)으로 쳤어요. S&P 500 전체 기준이에요.",tone:.note))
-            }
+                var t=abs(diff)<0.003 ? "과거 통계상 기대값은 지금 사는 것과 기다리는 것이 비슷했어요."
+                    : diff>0 ? "과거 통계상 기대값은 Stage \(Self.names[b.s])까지 기다리는 쪽이 \(p2(diff))p 더 컸어요."
+                    : "과거 통계상 기대값은 지금 사는 쪽이 \(p2(-diff))p 더 컸어요."
+                if let a=cur.hit_stop,let z=b.c.hit_stop,a-z>=0.10 {t+=" 대신 손절 위험은 기다리는 쪽이 \(p0(a)) → \(p0(z))로 낮았어요."}
+                decide.append(NarrativeLine(text:t,tone:.good))
+                decide.append(NarrativeLine(text:"기다리다 그 단계에 못 가면 거래하지 않은 것(0%)으로 쳤어요. S&P 500 전체, 손절·1차 목표를 지킨 결과 기준이에요.",tone:.note))
+            } else {decide.append(NarrativeLine(text:"다음 단계의 과거 건수가 적어(30건 미만) 비교하지 않았어요.",tone:.note))}
         }
         if !decide.isEmpty {out.append(NarrativeSection(title:"지금 살까, 기다릴까",lines:decide))}
         var past:[NarrativeLine]=[]
