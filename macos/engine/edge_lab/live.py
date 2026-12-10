@@ -245,6 +245,24 @@ def avwap_series(data, sessions=260, base_apt=20):
     return out
 
 
+def discount_series(data, sessions=260):
+    """Discount 50/200 zones per session from the production rule (discount_signals.evaluate):
+    discount = [low − width·ATR, lowest low of the previous N sessions], premium = [highest high,
+    highest high + width·ATR]. {period: [{date, low, high, premium_low, premium_high}]}."""
+    from discount_signals import DiscountRules, evaluate
+    width = DiscountRules().width_atr
+    out = {}
+    for day in evaluate(data.objs)[-sessions:]:
+        for layer in day['layers']:
+            if layer.get('top') is None:
+                continue
+            r = lambda x: round(x, 4)
+            out.setdefault(str(layer['period']), []).append(dict(
+                date=day['date'], low=r(layer['bottom']), high=r(layer['top']),
+                premium_low=r(layer['premium_bottom']), premium_high=r(layer['premium_bottom'] + width * layer['atr'])))
+    return out
+
+
 def stage_view(bars, market_path=None, with_stats=False):
     """bars: list of dicts (date/open/high/low/close/volume), oldest first.
 
@@ -299,7 +317,8 @@ def stage_view(bars, market_path=None, with_stats=False):
                 trend_levels=trend_levels,
                 grade=data.grade(last), score=score, families=families, sessions_since=since,
                 principles=PRINCIPLES, validation=VALIDATION, version=RULES['version'],
-                divergences=recent_divergences(data), avwap=avwap_series(data))
+                divergences=recent_divergences(data), avwap=avwap_series(data),
+                discount=discount_series(data))
     if with_stats:
         from .stage_stats import finish, finish_gauge, ticker_cases, ticker_stats
         from .gauge import Gauge, keys_of
@@ -415,6 +434,17 @@ def _chart(view, row, active):
     return dict(levels=levels, zone=zone, bands=bands, scenario=scenario, entry_mark=entry_mark)
 
 
+def _context_lines(chart, view, name):
+    """Every chart, any stage (Stage 0 included): the Dynamic AVWAP line and a Discount/Premium
+    zone (the document's own period for Discount 50/200, otherwise 50), since a new Stage 1 can
+    come from either strategy."""
+    chart['avwap'] = view.get('avwap')
+    period = name.split()[-1] if name and name.startswith('Discount') else '50'
+    chart['discount'] = (view.get('discount') or {}).get(period)
+    chart['discount_period'] = int(period)
+    return chart
+
+
 def app_document(view, strategy_id, close):
     """(stage, plan) dicts in the app's DecisionStage / DecisionPlan shape for one strategy."""
     name = STRATEGY_OF.get(strategy_id)
@@ -431,7 +461,7 @@ def app_document(view, strategy_id, close):
                      current_conditions={'0': dict(status='pass', reason=f'환경 {GRADE_TEXT.get(grade, grade)}'),
                                          '1': dict(status='fail', reason='Stage v2 매수 신호로 쓰지 않는 전략')},
                      focus='Stage v2 매수 신호로 쓰지 않는 전략입니다', badge='제외', state='wait', end_reason=None,
-                     chart=_chart(view, None, False),
+                     chart=_context_lines(_chart(view, None, False), view, None),
                      summary='다른 전략을 선택해 단계를 확인하세요')
         return stage, hold_plan
     row = next((r for r in view.get('items', []) if r['strategy'] == name), None)
@@ -468,8 +498,7 @@ def app_document(view, strategy_id, close):
                  current_conditions=cond, evidence=evidence, transitions=transitions,
                  focus=focus, summary=summary, badge=_badge(row), chart=_chart(view, row, lifecycle == 'Active'),
                  entry_window=row.get('entry_window') if row and lifecycle == 'Active' else None)
-    if name == 'Swing AVWAP':
-        stage['chart']['avwap'] = view.get('avwap')
+    _context_lines(stage['chart'], view, name)
     # List grouping: waiting for a new signal vs an episode that ended, with a one-line reason.
     if lifecycle == 'Active':
         stage['state'], stage['end_reason'] = ('hold' if row['outcome'] == 'holding' else 'live'), None
