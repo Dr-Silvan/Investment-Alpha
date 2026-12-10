@@ -170,3 +170,30 @@ class PlanTradeTests(unittest.TestCase):
         self.assertEqual([c['session'] for c in cases], sorted((c['session'] for c in cases), reverse=True))
         for c in cases:
             self.assertLess(c['path']['signal'], len(c['path']['close']))
+
+
+class StopStudyTradeTests(unittest.TestCase):
+    def _bars(self, rows):
+        return [dict(open=o, high=h, low=l, close=c) for o, h, l, c in rows]
+
+    def test_close_basis_ignores_intraday_wick(self):
+        from edge_lab.stop_study import trade
+        bars = self._bars([(100, 101, 99, 100), (100, 101, 94, 99), (99, 111, 98, 110)] + [(110, 111, 109, 110)] * 20)
+        self.assertEqual(trade(bars, 0, 100, 95, 110, 'low', cost_bps=0)[1], 'stop')
+        ret, how = trade(bars, 0, 100, 95, 110, 'close', cost_bps=0)
+        self.assertEqual(how, 'target')
+        self.assertAlmostEqual(ret, 0.1)
+
+    def test_close_basis_exits_at_close_below_stop(self):
+        from edge_lab.stop_study import trade
+        bars = self._bars([(100, 101, 99, 100), (100, 101, 92, 93)] + [(93, 94, 92, 93)] * 20)
+        ret, how = trade(bars, 0, 100, 95, 110, 'close', cost_bps=0)
+        self.assertEqual(how, 'stop')
+        self.assertAlmostEqual(ret, -0.07)
+
+    def test_no_stop_no_target_holds_to_time(self):
+        from edge_lab.stop_study import trade
+        bars = self._bars([(100, 101, 99, 100)] * 21 + [(100, 101, 80, 90)] * 2)
+        ret, how = trade(bars, 0, 100, None, None, days=20, cost_bps=0)
+        self.assertEqual(how, 'time')
+        self.assertAlmostEqual(ret, 0.0)
