@@ -31,7 +31,7 @@ class ZoneTests(unittest.TestCase):
 class PlanTests(unittest.TestCase):
     def test_prefers_strongest_weaker_side_and_stops_at_first_strong_target(self):
         zl = [zone(97, 97.2, 2), zone(95, 95.3, 3), zone(104, 104.2, 2), zone(110, 110.2, 3), zone(115, 115, 4)]
-        p, why = plans.make_plan(zl, ref=100, atr=2)
+        p, why = plans.make_plan(zl, ref=100, atr=2, window=(0, 3))
         self.assertIsNone(why)
         self.assertEqual(p['stop_zone']['bottom'], 95)       # strength 3 below
         self.assertEqual(p['t1'], 110)                       # first strong zone; 115 is beyond it
@@ -40,20 +40,26 @@ class PlanTests(unittest.TestCase):
 
     def test_tie_goes_to_closer_target_and_rr_floor(self):
         zl = [zone(96, 96, 2), zone(107, 107, 2), zone(109, 109, 2)]
-        p, _ = plans.make_plan(zl, ref=100, atr=2)
+        p, _ = plans.make_plan(zl, ref=100, atr=2, window=(0, 3))
         self.assertEqual(p['t1'], 107)
-        p, why = plans.make_plan([zone(97, 97, 2), zone(103, 103, 2)], ref=100, atr=1)
+        p, why = plans.make_plan([zone(97, 97, 2), zone(103, 103, 2)], ref=100, atr=1, window=(0, 4))
         self.assertIsNone(p)
         self.assertEqual(why, 'rr_below_1.5')
 
     def test_required_family(self):
         zl = [zone(96, 96, 2, ('hl', 'vp')), zone(110, 110, 2)]
-        self.assertEqual(plans.make_plan(zl, 100, 2, require='anchor')[1], 'no_stop_zone')
+        self.assertEqual(plans.make_plan(zl, 100, 2, require='anchor', window=(0, 3))[1], 'no_stop_zone')
         zl[0]['families'].append('anchor')
-        self.assertIsNotNone(plans.make_plan(zl, 100, 2, require='anchor')[0])
+        self.assertIsNotNone(plans.make_plan(zl, 100, 2, require='anchor', window=(0, 3))[0])
+
+    def test_stop_window(self):
+        zl = [zone(99.9, 99.95, 3), zone(98.5, 98.6, 2), zone(104, 104, 3)]
+        p, _ = plans.make_plan(zl, ref=100, atr=1)
+        self.assertEqual(p['stop_zone']['bottom'], 98.5)   # the strong zone is closer than 0.5 ATR
+        self.assertEqual(plans.make_plan([zone(97, 97, 2), zone(110, 110, 3)], 100, 1)[1], 'no_stop_zone')
 
     def test_harmonic_falls_back_to_x(self):
-        p, _ = plans.harmonic_plan([], ref=100, atr=1, x=95, a=130, d=98)
+        p, _ = plans.harmonic_plan([], ref=100, atr=1, x=95, a=130, d=98, window=(0, 9))
         self.assertAlmostEqual(p['stop'], 94.75)
         self.assertAlmostEqual(p['t1'], 98 + 0.382 * 32)
 

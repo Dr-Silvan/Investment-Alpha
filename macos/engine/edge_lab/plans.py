@@ -2,7 +2,8 @@
 
 Plan at the reaction bar's close (ref = that close):
 - stop candidates: zones below ref, bottom within STOP_ATR x ATR, strength >= 2 (and, when a
-  strategy names one, holding its required family). Stop price = zone bottom - BUFFER x ATR.
+  strategy names one, holding its required family). Stop price = zone bottom - BUFFER x ATR,
+  which must lie STOP_MIN-STOP_MAX ATR below ref (rescore-3; earlier runs had no window).
 - target candidates: zones above ref within TARGET_ATR x ATR, strength >= 2, up to and
   including the first strong zone (>= 3); nothing beyond it. Target price = zone bottom.
 - pair: reward/risk >= RR; pick the pair whose weaker side has the most strength; ties go to
@@ -21,6 +22,7 @@ Orders (Mirae Asset: no stop orders):
 - safety: sell at the close after MAX_HOLD sessions. Costs COST per side.
 """
 STOP_ATR = 3.0
+STOP_MIN, STOP_MAX = 0.5, 2.0  # 2026-12-10 (user): stop price 0.5-2 ATR below the reference
 TARGET_ATR = 6.0
 T2_ATR = 12.0
 RR = 1.5
@@ -29,9 +31,10 @@ MAX_HOLD = 60
 COST = 10 / 10000
 
 
-def make_plan(zone_list, ref, atr, require=None):
+def make_plan(zone_list, ref, atr, require=None, window=(STOP_MIN, STOP_MAX)):
     stops = [z for z in zone_list if z['top'] < ref and z['bottom'] >= ref - STOP_ATR * atr
-             and z['strength'] >= 2 and (require is None or require in z['families'])]
+             and z['strength'] >= 2 and (require is None or require in z['families'])
+             and window[0] * atr <= ref - (z['bottom'] - BUFFER * atr) <= window[1] * atr]
     above = sorted((z for z in zone_list if z['bottom'] > ref and z['strength'] >= 2), key=lambda z: z['bottom'])
     targets = []
     for z in above:
@@ -63,7 +66,7 @@ def make_plan(zone_list, ref, atr, require=None):
                 t2_zone=t2, rr=rr, strength=min(s['strength'], t['strength']), atr=atr, ref=ref), None
 
 
-def harmonic_plan(zone_list, ref, atr, x, a, d):
+def harmonic_plan(zone_list, ref, atr, x, a, d, window=(STOP_MIN, STOP_MAX)):
     """Textbook Harmonics inside the common frame: T1 = 38.2% of AD from D, T2 = 61.8%.
     Stop = the strongest >= 2 zone between X and the entry, else X; reward/risk >= RR."""
     if not (x < ref and a > d):
@@ -71,12 +74,16 @@ def harmonic_plan(zone_list, ref, atr, x, a, d):
     t1, t2 = d + 0.382 * (a - d), d + 0.618 * (a - d)
     if not t1 > ref:
         return None, 'no_target_zone'
-    stops = [z for z in zone_list if z['bottom'] >= x and z['top'] < ref and z['strength'] >= 2]
+    ok = lambda sp: window[0] * atr <= ref - sp <= window[1] * atr
+    stops = [z for z in zone_list if z['bottom'] >= x and z['top'] < ref and z['strength'] >= 2
+             and ok(z['bottom'] - BUFFER * atr)]
     if stops:
         s = max(stops, key=lambda z: (z['strength'], z['bottom']))
         sp = s['bottom'] - BUFFER * atr
     else:
         s, sp = dict(bottom=x, top=x, strength=1, families=['harmonic'], sources=['X']), x - BUFFER * atr
+        if not ok(sp):
+            return None, 'no_stop_zone'
     rr = (t1 - ref) / (ref - sp)
     if rr < RR:
         return None, 'rr_below_1.5'

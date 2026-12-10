@@ -20,7 +20,7 @@ Each trade is also compared with buying the same ticker on any day and holding a
 ('excess'). S&P 500 is already-seen data; a rule chosen here needs S&P 600 once.
 
 CLI: python -m edge_lab.rescore HISTORY_DIR --market SPY.json --out rescore.json
-     [--workers 4] [--confirm 1|2] [--no-patterns] [--only STRATEGY ...]
+     [--workers 4] [--confirm 1|2] [--no-patterns] [--only STRATEGY ...] [--stop-window 0.5,2]
 """
 import argparse
 import json
@@ -108,7 +108,7 @@ def bench_curve(bars, since=200, horizon=plans.MAX_HOLD):
     return out
 
 
-def ticker_rows(data, signals, confirm=1, patterns=True):
+def ticker_rows(data, signals, confirm=1, patterns=True, window=(plans.STOP_MIN, plans.STOP_MAX)):
     ctx = Context(data)
     ev = Evidence(data, patterns=patterns)
     bars = data.bars
@@ -145,9 +145,9 @@ def ticker_rows(data, signals, confirm=1, patterns=True):
         if s == 'Harmonics':
             if not sig.get('xad'):
                 continue
-            plan, why = plans.harmonic_plan(zl, ref, atr, *sig['xad'])
+            plan, why = plans.harmonic_plan(zl, ref, atr, *sig['xad'], window=window)
         else:
-            plan, why = plans.make_plan(zl, ref, atr, require)
+            plan, why = plans.make_plan(zl, ref, atr, require, window)
         if plan is None:
             skips.setdefault(s, {}).setdefault(why, 0)
             skips[s][why] += 1
@@ -215,7 +215,7 @@ def markdown(result):
     pct = lambda x: '—' if x is None else f'{x * 100:+.2f}%'
     share = lambda x: '—' if x is None else f'{x * 100:.0f}%'
     lines = [f"# 새 계획 규칙으로 다시 계산 ({result['tickers']}종목, {result['start']}~{result['end']})", '',
-             f"손절 확인 {result['confirm']}일, 차트 패턴 {'포함' if result['patterns'] else '제외'}. "
+             f"손절 확인 {result['confirm']}일, 손절 거리 {result.get('stop_window')} ATR, 차트 패턴 {'포함' if result['patterns'] else '제외'}. "
              '진입 open=장개시 시장가, limit1·limit3=최고 진입가 지정가 1·3일. 청산 A=1차 목표 전부, '
              'B=뚫으면 보유, C=절반+보유. current=지금 앱 방식(참고). 이미 본 데이터의 기술 통계.', '']
     for s, exits in result['stats'].items():
@@ -246,7 +246,7 @@ def markdown(result):
 
 
 def _work(args):
-    path, market, rs, confirm, patterns, only = args
+    path, market, rs, confirm, patterns, only, window = args
     from .live import all_signals
     try:
         bars = json.loads(Path(path).read_text())['bars']
@@ -256,7 +256,7 @@ def _work(args):
         sigs = all_signals(data) + new_signals(data, rs)
         if only:
             sigs = [x for x in sigs if x['strategy'] in only]
-        rows, skips = ticker_rows(data, sigs, confirm, patterns)
+        rows, skips = ticker_rows(data, sigs, confirm, patterns, window)
         return dict(rows=rows, skips=skips, first=bars[0]['date'], last=bars[-1]['date'])
     except Exception as e:
         return dict(error=f'{Path(path).stem}: {type(e).__name__}: {e}')
@@ -272,7 +272,10 @@ def main(argv=None):
     ap.add_argument('--confirm', type=int, default=1)
     ap.add_argument('--no-patterns', action='store_true')
     ap.add_argument('--only', nargs='*')
+    ap.add_argument('--stop-window', default=f'{plans.STOP_MIN},{plans.STOP_MAX}',
+                    help='stop distance range in ATR, e.g. 0,3 for the first run')
     a = ap.parse_args(argv)
+    window = tuple(float(x) for x in a.stop_window.split(','))
     market = market_regime_from(a.market) if a.market else {}
     files = sorted(p for p in Path(a.history).glob('*.json') if p.stem.isupper() and p.stem != 'SPY')
     closes = {}
@@ -284,7 +287,7 @@ def main(argv=None):
     rs = rs_percentiles(closes)
     del closes
     total, skips, used, errors, first, last = {}, {}, 0, [], None, None
-    jobs = [(str(p), market, rs.get(p.stem, {}), a.confirm, not a.no_patterns, a.only) for p in files]
+    jobs = [(str(p), market, rs.get(p.stem, {}), a.confirm, not a.no_patterns, a.only, window) for p in files]
     with ProcessPoolExecutor(a.workers) as pool:
         for part in pool.map(_work, jobs, chunksize=2):
             if part is None:
@@ -304,7 +307,7 @@ def main(argv=None):
             last = max(last or part['last'], part['last'])
     stats = {s: {name: summarize(items) for name, items in exits.items()} for s, exits in sorted(total.items())}
     by = {s: {name: by_stop(exits[name]) for name in BY_STOP_ROWS if name in exits} for s, exits in total.items()}
-    result = dict(version='rescore-2', by_stop=by, tickers=used, start=first, end=last, confirm=a.confirm,
+    result = dict(version='rescore-3', by_stop=by, stop_window=window, tickers=used, start=first, end=last, confirm=a.confirm,
                   patterns=not a.no_patterns, errors=errors, skips=skips, stats=stats)
     out = Path(a.out)
     out.parent.mkdir(parents=True, exist_ok=True)
