@@ -165,7 +165,8 @@ def ticker_rows(data, signals, confirm=1, patterns=True):
                 res = plans.simulate(bars, e, price, plan, x, confirm=confirm)
                 if res is None:
                     continue
-                res.update(filled=True, year=year)
+                res.update(filled=True, year=year, stop_atr=(price - plan['stop']) / atr,
+                           target_atr=(plan['t1'] - price) / atr)
                 b = bench[res['held']] if res['held'] < len(bench) else None
                 res['excess'] = None if b is None else res['ret'] - b
                 put(s, key, res)
@@ -193,6 +194,23 @@ def summarize(items):
                 capped=sum(bool(x.get('capped')) for x in filled) / n, by_period=by)
 
 
+STOP_BUCKETS = ((0, 0.5), (0.5, 1.0), (1.0, 1.5), (1.5, 2.0), (2.0, 3.0), (3.0, 99))
+BY_STOP_ROWS = ('open·A', 'limit1·A')
+
+
+def by_stop(items):
+    """Filled trades by stop distance from the fill (ATR): n, stop-first share, mean, win."""
+    out = {}
+    for lo, hi in STOP_BUCKETS:
+        xs = [x for x in items if x['filled'] and x.get('stop_atr') is not None and lo <= x['stop_atr'] < hi]
+        if xs:
+            out[f'{lo:g}-{hi:g}' if hi < 99 else f'{lo:g}+'] = dict(
+                n=len(xs), stop_first=sum(x['first'] in ('stop', 'raised_stop') for x in xs) / len(xs),
+                mean=sum(x['ret'] for x in xs) / len(xs), win=sum(x['ret'] > 0 for x in xs) / len(xs),
+                target_atr=sum(x['target_atr'] for x in xs) / len(xs))
+    return out
+
+
 def markdown(result):
     pct = lambda x: '—' if x is None else f'{x * 100:+.2f}%'
     share = lambda x: '—' if x is None else f'{x * 100:.0f}%'
@@ -215,6 +233,15 @@ def markdown(result):
                          f"{pct(r['median'])} | {pct(r['p5'])} | {share(r['stop_first'])} | {pct(r['per_signal'])} | "
                          f"{hold} | {pct(r['excess'])} | {share(r['capped'])} | {per} |")
         lines.append('')
+        for name in BY_STOP_ROWS:
+            b = result.get('by_stop', {}).get(s, {}).get(name)
+            if not b:
+                continue
+            lines += [f'손절 거리별 ({name}, 체결가에서 손절까지 ATR)', '',
+                      '| 손절 거리 | 거래 | 손절 먼저 | 승률 | 평균 | 목표까지 평균 ATR |', '|---|---:|---:|---:|---:|---:|']
+            for k, r in b.items():
+                lines.append(f"| {k} | {r['n']} | {share(r['stop_first'])} | {share(r['win'])} | {pct(r['mean'])} | {r['target_atr']:.2f} |")
+            lines.append('')
     return '\n'.join(lines)
 
 
@@ -276,7 +303,8 @@ def main(argv=None):
             first = min(first or part['first'], part['first'])
             last = max(last or part['last'], part['last'])
     stats = {s: {name: summarize(items) for name, items in exits.items()} for s, exits in sorted(total.items())}
-    result = dict(version='rescore-1', tickers=used, start=first, end=last, confirm=a.confirm,
+    by = {s: {name: by_stop(exits[name]) for name in BY_STOP_ROWS if name in exits} for s, exits in total.items()}
+    result = dict(version='rescore-2', by_stop=by, tickers=used, start=first, end=last, confirm=a.confirm,
                   patterns=not a.no_patterns, errors=errors, skips=skips, stats=stats)
     out = Path(a.out)
     out.parent.mkdir(parents=True, exist_ok=True)
