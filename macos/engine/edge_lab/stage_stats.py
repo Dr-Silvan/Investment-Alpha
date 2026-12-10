@@ -10,6 +10,9 @@ stage was reached:
   stage 4  entries, from the entry price
   stage 5  the managed trade (stop or 20 sessions); key 'rule' instead of N
 
+Every episode result (stages 1-5) is also split by the signal-day RSI(14) bucket
+(edge_lab.live.rsi_bucket): by_rsi[strategy][stage][days|'plan'|'rule'][bucket].
+
 Stages 2-4 also get key 'plan': the same entry traded with the episode's own plan,
 exit at whichever comes first of the stop, T1 or the close of the 20th session (stop
 first when both are touched in one bar). Those cells add hit_t1 / hit_stop shares.
@@ -32,8 +35,8 @@ from pathlib import Path
 from .stages import RULES, TickerData, run_episode
 
 HORIZONS = (2, 10, 20)
-STRATEGIES = ('Discount 50', 'Discount 200', 'Swing AVWAP', 'Harmonics')
-VERSION = 'stage-v2-stats-3'
+STRATEGIES = ('Discount 50', 'Discount 200', 'Discount 50 터치', 'Discount 200 터치', 'Swing AVWAP', 'Harmonics')
+VERSION = 'stage-v2-stats-4'
 PLAN_DAYS = 20
 MIN_EXACT = 10  # exact gauge keys with fewer cases are dropped from the bundled file
 
@@ -110,11 +113,15 @@ def ticker_stats(data, signals, start=200, rules=RULES, gauge=False):
             if i not in memo:
                 memo[i] = g.keys(i)
             return memo[i]
+    rsi_split, bucket = {}, None
     def put(strategy, stage, key, r, day=None, all_strategies=False):
         if r is None:
             return
         if not all_strategies:
             _add(out[strategy][str(stage)].setdefault(str(key), _empty()), *r)
+            if bucket is not None and stage > 0:
+                cell = rsi_split.setdefault(strategy, {}).setdefault(str(stage), {}).setdefault(str(key), {})
+                _add(cell.setdefault(bucket, _empty()), *r)
         if g is not None and day is not None and day >= 0:
             cells = split.setdefault('*' if all_strategies else strategy, {}).setdefault(str(stage), {}).setdefault(str(key), {})
             for k in keys(day):
@@ -133,6 +140,8 @@ def ticker_stats(data, signals, start=200, rules=RULES, gauge=False):
         if ep.outcome == 'incomplete':
             continue
         i = sig['index']
+        from .live import rsi_bucket
+        bucket = rsi_bucket(sig.get('rsi'))
         nxt = bars[i + 1]['open'] if i + 1 < len(bars) else None
         r3 = ep.reaction
         o3 = bars[r3 + 1]['open'] if r3 is not None and r3 + 1 < len(bars) else None
@@ -159,6 +168,7 @@ def ticker_stats(data, signals, start=200, rules=RULES, gauge=False):
                                          min(b['low'] for b in window) / buy - 1), ep.entry_index - 1)
     if g is not None:
         out['_gauge'] = split
+    out['_rsi'] = rsi_split
     return out
 
 
@@ -187,6 +197,7 @@ def ticker_cases(data, signals, rules=RULES, limit=25, before=5, after=25):
         lo, hi = max(0, i - before), min(len(bars), i + after + 1)
         r = lambda x: None if x is None else round(x, 4)
         out.append(dict(strategy=ep.strategy, session=data.dates[i], stage=ep.stage, outcome=ep.outcome,
+                        rsi=None if sig.get('rsi') is None else round(sig['rsi'], 1),
                         stop=r(ep.stop), t1=r(ep.t1), entry_stage=at,
                         entry_session=data.dates[e] if at else None, entry=r(price) if at else None,
                         plan=dict(ret=r(trade[0]), how=trade[3]) if trade else None,
@@ -203,10 +214,12 @@ def ticker_cases(data, signals, rules=RULES, limit=25, before=5, after=25):
 
 
 def merge(total, part):
-    if '_gauge' in part:
-        part = dict(part)
-        g = part.pop('_gauge')
-        dst = total.setdefault('_gauge', {})
+    part = dict(part)
+    for split in ('_gauge', '_rsi'):
+        if split not in part:
+            continue
+        g = part.pop(split)
+        dst = total.setdefault(split, {})
         for s, stages in g.items():
             for k, horizons in stages.items():
                 for h, cells in horizons.items():
@@ -237,7 +250,7 @@ def finish(total):
     """Sums -> {n, win, mean, gain, draw} (fractions). The gauge split is left out (finish_gauge)."""
     out = {}
     for s, stages in total.items():
-        if s == '_gauge':
+        if s.startswith('_'):
             continue
         for k, cells in stages.items():
             for key, a in cells.items():
@@ -245,10 +258,11 @@ def finish(total):
     return out
 
 
-def finish_gauge(total, min_exact=0):
-    """by_gauge[strategy][stage][days][key] -> cell; exact keys below min_exact are dropped."""
+def finish_gauge(total, min_exact=0, split='_gauge'):
+    """by_gauge[strategy][stage][days][key] -> cell; exact keys below min_exact are dropped.
+    split='_rsi' finishes the RSI split the same way."""
     out = {}
-    for s, stages in (total.get('_gauge') or {}).items():
+    for s, stages in (total.get(split) or {}).items():
         for k, horizons in stages.items():
             for h, cells in horizons.items():
                 kept = {key: _cell(a, h == 'plan') for key, a in cells.items()
@@ -306,6 +320,7 @@ def main(argv=None):
             last = max(last or bars[-1]['date'], bars[-1]['date'])
     result = dict(version=VERSION, rules=RULES['version'], universe=a.universe, tickers=used,
                   start=first, end=last, horizons=list(HORIZONS), errors=errors, stats=finish(total))
+    result['by_rsi'] = finish_gauge(total, split='_rsi')
     if a.gauge:
         result['by_gauge'] = finish_gauge(total, MIN_EXACT)
         result['min_exact'] = MIN_EXACT

@@ -33,8 +33,11 @@ typealias StageStatTable=[String:[String:[String:StageStatCell]]]
 typealias StageGaugeTable=[String:[String:[String:[String:StageStatCell]]]]
 /// The gauge now: votes per indicator (1 buy, 0 neutral, −1 sell) and its matching keys, finest first.
 struct StageGaugeNow:Decodable {let votes:[String:Int];let keys:[String]}
-struct StageV2Ticker:Decodable {let start:String;let end:String;let stats:StageStatTable;let by_gauge:StageGaugeTable?;let gauge:StageGaugeNow?;let cases:[StageCase]?}
-struct StageV2Universe:Decodable {let universe:String;let tickers:Int;let start:String;let end:String;let stats:StageStatTable;let by_gauge:StageGaugeTable?}
+/// RSI(14) now and on each strategy's latest signal day.
+struct StageRSINow:Decodable {let today:Double?;let signal:[String:Double?]?}
+struct StageV2Ticker:Decodable {let start:String;let end:String;let stats:StageStatTable;let by_gauge:StageGaugeTable?;let gauge:StageGaugeNow?;let cases:[StageCase]?
+    let by_rsi:StageGaugeTable?;let rsi:StageRSINow?}
+struct StageV2Universe:Decodable {let universe:String;let tickers:Int;let start:String;let end:String;let stats:StageStatTable;let by_gauge:StageGaugeTable?;let by_rsi:StageGaugeTable?}
 enum StageV2Bundle {
     static let universe:StageV2Universe? = {
         guard let url=Bundle.main.url(forResource:"stage_v2_sp500",withExtension:"json"),let data=try? Data(contentsOf:url) else {return nil}
@@ -70,9 +73,11 @@ struct StageInformationButtons:View {
 private struct StagePerformancePanel:View {
     let symbol:String;let strategy:String;let current:Int;let ticker:StageV2Ticker?
     @State private var stage:Int
-    @State private var days=20
-    @State private var withGauge=false
-    @State private var withPlan=false
+    // Remembered across tickers, pages and app restarts.
+    @AppStorage("perf.days") private var days=20
+    @AppStorage("perf.withGauge") private var withGauge=false
+    @AppStorage("perf.withPlan") private var withPlan=false
+    @AppStorage("perf.withRSI") private var withRSI=false
     init(symbol:String,strategy:String,current:Int,ticker:StageV2Ticker?) {
         self.symbol=symbol;self.strategy=strategy;self.current=current;self.ticker=ticker;_stage=State(initialValue:current)
     }
@@ -88,6 +93,19 @@ private struct StagePerformancePanel:View {
     var planOn:Bool {withPlan && (2...4).contains(stage)}
     func horizon(_ s:Int)->String {s==5 ? "rule":(planOn && s==stage ? "plan":String(days))}
     func cell(_ table:StageStatTable?,_ s:Int)->StageStatCell? {table?[strategy]?[String(s)]?[horizon(s)]}
+    /// Signal-day RSI of this strategy's latest episode (else today's), and its 10-point bucket key.
+    var rsiNow:Double? {
+        if let v=ticker?.rsi?.signal?[strategy],let r=v {return r}
+        return ticker?.rsi?.today
+    }
+    static func rsiKey(_ r:Double)->String {r<30 ? "rsi:<30":r<40 ? "rsi:30-40":r<50 ? "rsi:40-50":"rsi:50+"}
+    static func rsiText(_ key:String)->String {
+        ["rsi:<30":"RSI 30 미만","rsi:30-40":"RSI 30~40","rsi:40-50":"RSI 40~50","rsi:50+":"RSI 50 이상"][key] ?? key
+    }
+    func rsiCell(_ table:StageGaugeTable?,_ s:Int)->StageStatCell? {
+        guard s>0,let r=rsiNow else {return nil}
+        return table?[strategy]?[String(s)]?[horizon(s)]?[Self.rsiKey(r)]
+    }
     func pct(_ x:Double?,signed:Bool=false)->String {x.map{String(format:signed ? "%+.2f%%":"%.1f%%",$0*100)} ?? "—"}
     func metric(_ title:String,_ value:String,_ color:Color=Desk.ink)->some View {
         VStack(alignment:.leading,spacing:4) {Text(title).font(.caption);Text(value).font(.system(size:20,weight:.bold)).foregroundStyle(color)}.frame(maxWidth:.infinity,alignment:.leading)
@@ -114,16 +132,23 @@ private struct StagePerformancePanel:View {
                    "r:2":"매도 비율 40~60%인 경우","r:3":"매도 비율 60~80%인 경우","r:4":"매도 비율 80~100%인 경우"]
         return (ratio[key] ?? key)+" (개수 비율로 대체)"
     }
-    func card(_ title:String,_ period:String,_ table:StageStatTable?,_ gauge:StageGaugeTable?=nil,minN:Int=30)->some View {
+    func card(_ title:String,_ period:String,_ table:StageStatTable?,_ gauge:StageGaugeTable?=nil,rsiTable:StageGaugeTable?=nil,minN:Int=30)->some View {
         let plain=cell(table,stage)
         let matched=withGauge ? gaugeCell(gauge,stage,minN):nil
-        let c=withGauge ? matched?.cell:plain
+        let rsiOn=withRSI && stage>0
+        let c=rsiOn ? rsiCell(rsiTable,stage):withGauge ? matched?.cell:plain
         let base=stage==0 || stage==5 || planOn ? nil:(withGauge ? gaugeCell(gauge,0,minN)?.cell:cell(table,0))
         let noStop=planOn ? (withGauge ? gaugeCell(gauge,stage,minN,key:"20")?.cell:table?[strategy]?[String(stage)]?["20"]):nil
         return VStack(alignment:.leading,spacing:12) {
             HStack {Text(title).font(.headline);Spacer();Text("\(c?.n ?? 0)건").font(.caption)}
             Text(period).font(.caption)
-            if withGauge {
+            if rsiOn,let r=rsiNow {
+                Label("\(Self.rsiText(Self.rsiKey(r))) · 신호일 RSI \(Int(r.rounded()))",systemImage:"waveform.path.ecg").font(.callout.weight(.semibold)).foregroundStyle(Desk.green)
+                if let p=plain,let w=p.win,let win=c?.win {
+                    Text("RSI 조건 없이 \(p.n)건 성공률 \(pct(w)) → 같은 RSI 구간 \(pct(win)) (\(String(format:"%+.1f",(win-w)*100))%p)")
+                        .font(.callout).foregroundStyle(win>=w ? Desk.green:Desk.red)
+                }
+            } else if withGauge {
                 if let m=matched {
                     Label(Self.matchText(m.key),systemImage:"slider.horizontal.3").font(.callout.weight(.semibold)).foregroundStyle(Desk.green)
                     if let p=plain,let w=p.win,let win=m.cell.win {
@@ -142,7 +167,7 @@ private struct StagePerformancePanel:View {
                         .font(.callout).foregroundStyle(pm>=m ? Desk.green:Desk.red)
                 }
             }
-            if (c?.n ?? 0)==0 && !withGauge {
+            if (c?.n ?? 0)==0 && !withGauge && !rsiOn {
                 Label(stage==current && stage>0 ? "과거엔 이 단계까지 간 적 없음 · 지금 회차가 처음":"이 기간에 이 단계까지 간 사례 없음",systemImage:"info.circle")
                     .font(.callout).foregroundStyle(Desk.yellow)
             }
@@ -177,18 +202,23 @@ private struct StagePerformancePanel:View {
             Toggle(isOn:$withPlan) {Text("선착순 결과 · 손절·1차 목표·20일 중 먼저 닿은 것으로 청산").font(.callout.weight(.semibold))}
                 .toggleStyle(.checkbox)
             if withPlan && !planOn {Text("선착순 결과는 손절·목표가 정해지는 Stage 2~4에서만 볼 수 있습니다.").font(.callout).foregroundStyle(Desk.yellow)}
+            if let r=rsiNow {
+                Toggle(isOn:$withRSI) {
+                    Text("RSI 같은 구간만 · 신호일 RSI \(Int(r.rounded())) → \(Self.rsiText(Self.rsiKey(r)))").font(.callout.weight(.semibold))
+                }.toggleStyle(.checkbox).onChange(of:withRSI) {_,on in if on {withGauge=false}}
+            }
             if let g=ticker?.gauge {
                 Toggle(isOn:$withGauge) {
                     let buy=g.votes.values.filter{$0==1}.count,sell=g.votes.values.filter{$0 == -1}.count
                     Text("보조지표 같은 상황만 · 지금 매수 \(buy) · 매도 \(sell) · 중립 \(g.votes.count-buy-sell)").font(.callout.weight(.semibold))
-                }.toggleStyle(.checkbox)
+                }.toggleStyle(.checkbox).onChange(of:withGauge) {_,on in if on {withRSI=false}}
                 if withGauge && StageV2Bundle.universe?.by_gauge==nil {
                     Text("S&P 500 집계 파일에 보조지표 구분이 아직 없습니다.").font(.callout).foregroundStyle(Desk.yellow)
                 }
             }
-            if let u=StageV2Bundle.universe {card("S&P 500 · 10년 · \(u.tickers)종목","\(u.start) ~ \(u.end)",u.stats,u.by_gauge,minN:30)}
+            if let u=StageV2Bundle.universe {card("S&P 500 · 10년 · \(u.tickers)종목","\(u.start) ~ \(u.end)",u.stats,u.by_gauge,rsiTable:u.by_rsi,minN:30)}
             else {Text("S&P 500 집계 파일을 찾지 못했습니다.").foregroundStyle(Desk.yellow)}
-            if let t=ticker {card("이 종목 · \(symbol)","\(t.start) ~ \(t.end) · 분석 기준일까지 저장 일봉",t.stats,t.by_gauge,minN:10)}
+            if let t=ticker {card("이 종목 · \(symbol)","\(t.start) ~ \(t.end) · 분석 기준일까지 저장 일봉",t.stats,t.by_gauge,rsiTable:t.by_rsi,minN:10)}
             else {Text("이 종목의 단계별 성과를 계산하지 못했습니다.").foregroundStyle(Desk.yellow)}
             if let cases=ticker?.cases?.filter({$0.strategy==strategy}),!cases.isEmpty {StageCaseList(cases:cases)}
             Text("성공률은 매수·매도 각 0.1% 비용을 뺀 수익이 0보다 큰 비율입니다. 같은 종목의 반복 신호가 겹쳐 있어 검증 결과가 아니라 과거 기술 통계이며, S&P 500 · S&P 400 최종 판정에서 검증을 통과한 전략은 없습니다.")
