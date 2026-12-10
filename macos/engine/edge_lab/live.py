@@ -543,6 +543,10 @@ def _chart(view, row, active):
         elif row.get('trigger') is not None:
             scenario = dict(kind='breakout', success='다음 날 매수 → 4단계', failure='갭하락 · 손절',
                             stop=row['stop'], target=row['t1'], pivot=row['trigger'])
+        elif row.get('stop') is not None and row.get('reference_plan') and row.get('max_entry'):
+            # A reference plan has no Stage 3 path yet: the setup needs a dip to the price where R:R reaches 1.5.
+            scenario = dict(kind='pullback', success=f"{_money(row['max_entry'])}까지 눌림 → 2단계", failure='지지 이탈 · 손절',
+                            stop=row['stop'], target=row['t1'], pivot=row['max_entry'])
         elif row.get('stop') is not None:
             scenario = dict(kind='reaction', success='반응 봉 → 3단계', failure='지지 실패 · 손절',
                             stop=row['stop'], target=row['t1'], pivot=row.get('zone_high') or row['stop'])
