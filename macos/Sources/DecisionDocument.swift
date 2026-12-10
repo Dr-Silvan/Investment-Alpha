@@ -166,7 +166,7 @@ struct DecisionWorkspace:View {
                                         Image(systemName:"chevron.down").font(.caption)
                                     }
                                 }.menuStyle(.borderlessButton).fixedSize()
-                                Text("Stage v2 · 연구용 규칙").font(.caption).foregroundStyle(Desk.muted)
+                                Text((x.stage.version.map{$0.replacingOccurrences(of:"stage-v",with:"Stage v")} ?? "Stage")+" · 연구용 규칙").font(.caption).foregroundStyle(Desk.muted)
                                 Text("Stage \(x.stage.stage) / 5").foregroundStyle(Desk.yellow)
                             }.frame(maxWidth:.infinity,alignment:.leading)
                         }

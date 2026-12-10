@@ -32,6 +32,9 @@ struct StageChartView:View {
     @State private var showResistance=true
     @State private var showSwing=true
     @State private var showScenario=true
+    /// 확대: fit the price axis to the last ~6 weeks and the zones (older extremes are clipped).
+    @AppStorage("stageChartZoom") private var zoom=true
+    static let recent=30
     static let swingColor=Color(hex:0x5B76B5)
     static func avwapColor(_ kind:String)->Color {kind=="support" ? Color(hex:0xC8463D):Color(hex:0x3E9B5A)}
     static let resistColor=Color(hex:0xB4553A)
@@ -70,7 +73,8 @@ struct StageChartView:View {
     }
     func visible(_ b:StageBand)->Bool {b.kind=="support" ? showSupport:showResistance}
     var range:(Double,Double)? {
-        var values=points.map(\.close)+avwapLines.flatMap{$0.points.map(\.1.value)}
+        let from=zoom ? max(0,points.count-Self.recent):0
+        var values=points[from...].map(\.close)+avwapLines.flatMap{$0.points.filter{$0.0>=from}.map(\.1.value)}
         if let s=chart?.scenario {values+=[s.stop,s.target,s.pivot]}
         for b in bands where b.kind != "resistance" {values+=[b.low,b.high]}
         guard var lo=values.min(),var hi=values.max(),hi>lo else {return nil}
@@ -78,7 +82,7 @@ struct StageChartView:View {
         for b in bands where b.kind=="resistance" && b.low<=hi+(hi-lo)*0.25 {hi=max(hi,b.high)}
         // Discount / premium zones join the range when they are reasonably near the price.
         let span=hi-lo
-        for (_,d) in discountPoints {
+        for (i,d) in discountPoints where i>=from {
             if d.low>=lo-span*0.6 {lo=min(lo,d.low);hi=max(hi,d.high)}
             if d.premium_high<=hi+span*0.6 {hi=max(hi,d.premium_high)}
         }
@@ -89,15 +93,21 @@ struct StageChartView:View {
         guard let (lo,hi)=range else {return []}
         let b=bands.filter{$0.high<lo || $0.low>hi}.map{"\($0.title) \(money($0.low))\($0.isPoint ? "":"–"+money($0.high)) \($0.low>current ? "↑":"↓")"}
         let l=(chart?.levels ?? []).filter{$0.price<lo || $0.price>hi}.map{"\($0.label) \(money($0.price)) \($0.price>current ? "↑":"↓")"}
-        return b+l
+        var d:[String]=[]
+        if let z=discountPoints.last?.1 {
+            let n=chart?.discount_period ?? 50
+            if !(z.high>=lo && z.low<=hi) {d.append("디스카운트 \(n) \(money(z.low))–\(money(z.high)) \(z.low>current ? "↑":"↓")")}
+            if !(z.premium_high>=lo && z.premium_low<=hi) {d.append("프리미엄 \(n) \(money(z.premium_low))–\(money(z.premium_high)) \(z.premium_low>current ? "↑":"↓")")}
+        }
+        return b+l+d
     }
     var body:some View {
         VStack(alignment:.leading,spacing:10) {
-            canvas.frame(height:360)
+            canvas.frame(height:440)
             if !outside.isEmpty {Text("화면 밖 · "+outside.joined(separator:" · ")).font(.callout)}
             HStack(spacing:18) {
                 toggle("지지 구간",$showSupport);toggle("목표·저항 구간",$showResistance)
-                toggle("스윙 구조",$showSwing);toggle("가상 시나리오",$showScenario)
+                toggle("스윙 구조",$showSwing);toggle("가상 시나리오",$showScenario);toggle("확대",$zoom)
             }
         }
     }
@@ -146,7 +156,10 @@ struct StageChartView:View {
             for b in shownBands {labels.append(bandText(b))}
             for l in chart?.levels ?? [] {labels.append(l.label+" "+money(l.price))}
             if let l=avwapLines.last?.points.last?.1 {labels.append("AVWAP "+money(l.value))}
-            if let d=discountPoints.last?.1 {labels.append("디스카운트 \(chart?.discount_period ?? 50) "+money(d.low)+"–"+money(d.high)+" ↓");labels.append("프리미엄 \(chart?.discount_period ?? 50) "+money(d.premium_low)+"–"+money(d.premium_high)+" ↑")}
+            if let d=discountPoints.last?.1 {
+                if d.high>=lo && d.low<=hi {labels.append("디스카운트 \(chart?.discount_period ?? 50) "+money(d.low)+"–"+money(d.high))}
+                if d.premium_high>=lo && d.premium_low<=hi {labels.append("프리미엄 \(chart?.discount_period ?? 50) "+money(d.premium_low)+"–"+money(d.premium_high))}
+            }
             if let s=scenario {labels.append("↗ "+s.success);labels.append("↘ "+s.failure)}
             var widest:CGFloat=0
             for t in labels {
@@ -154,11 +167,14 @@ struct StageChartView:View {
                 widest=max(widest,r.measure(in:CGSize(width:500,height:40)).width+12)
             }
             let left:CGFloat=54,right=size.width-12
-            let share:CGFloat=scenario != nil ? 0.62:0.94
-            let gutter:CGFloat=scenario != nil ? 90:16
+            let share:CGFloat=scenario != nil ? 0.74:0.94
+            let gutter:CGFloat=scenario != nil ? 60:16
             let split:CGFloat=min(size.width*share,right-widest-gutter)
             func y(_ p:Double)->CGFloat {30+(hi-p)/(hi-lo)*(size.height-60)}
             func x(_ i:Int)->CGFloat {left+CGFloat(i)/CGFloat(points.count-1)*(split-left)}
+            // Everything priced on the axis is clipped to the plot, so zoomed-out history never spills over.
+            var plot=ctx
+            plot.clip(to:Path(CGRect(x:left,y:22,width:right-left,height:size.height-44)))
             // Grid: price steps of 1·2·2.5·5×10^k chosen for about five lines, months on the time axis.
             let step=Self.niceStep((hi-lo)/5)
             var g=(lo/step).rounded(.up)*step
@@ -181,46 +197,49 @@ struct StageChartView:View {
             if dz.count>1 {
                 func area(_ lowOf:(StageDiscountPoint)->Double,_ highOf:(StageDiscountPoint)->Double,_ c:Color) {
                     var top:[CGPoint]=[],bottom:[CGPoint]=[]
+                    // A zone wholly off the axis draws nothing (no edge line along the border).
+                    guard dz.contains(where:{highOf($0.1)>=lo && lowOf($0.1)<=hi}) else {return}
                     for (i,d) in dz {
-                        let a=min(max(highOf(d),lo),hi),b=min(max(lowOf(d),lo),hi)
-                        top.append(CGPoint(x:x(i),y:y(a)));bottom.append(CGPoint(x:x(i),y:y(b)))
+                        top.append(CGPoint(x:x(i),y:y(highOf(d))));bottom.append(CGPoint(x:x(i),y:y(lowOf(d))))
                     }
                     var shape=Path();shape.addLines(top+bottom.reversed());shape.closeSubpath()
-                    ctx.fill(shape,with:.color(c.opacity(0.16)))
-                    var edge=Path();edge.addLines(top);ctx.stroke(edge,with:.color(c.opacity(0.5)),lineWidth:1)
+                    plot.fill(shape,with:.color(c.opacity(0.07)))
+                    var edge=Path();edge.addLines(top);plot.stroke(edge,with:.color(c.opacity(0.35)),lineWidth:1)
                 }
                 area({$0.low},{$0.high},Desk.green)
                 area({$0.premium_low},{$0.premium_high},Self.resistColor)
             }
             // Clusters: one shaded band each, one label each (no per-level lines).
+            // Bands cover the last ~6 weeks only, so the older price path stays clear.
             let shown=shownBands
+            let bandLeft:CGFloat=x(max(0,points.count-30))
             for b in shown {
                 let c=Self.bandColor(b.kind)
                 let top=y(min(hi,b.high)),bottom=y(max(lo,b.low))
-                let rect=CGRect(x:left,y:top-(b.isPoint ? 3:0),width:right-left,height:max(6,bottom-top))
+                let rect=CGRect(x:bandLeft,y:top-(b.isPoint ? 3:0),width:right-bandLeft,height:max(6,bottom-top))
                 ctx.fill(Path(rect),with:.color(c.opacity(b.isPoint ? 0.30:0.15)))
-                var edge=Path();edge.move(to:CGPoint(x:left,y:rect.minY));edge.addLine(to:CGPoint(x:right,y:rect.minY))
-                edge.move(to:CGPoint(x:left,y:rect.maxY));edge.addLine(to:CGPoint(x:right,y:rect.maxY))
+                var edge=Path();edge.move(to:CGPoint(x:bandLeft,y:rect.minY));edge.addLine(to:CGPoint(x:right,y:rect.minY))
+                edge.move(to:CGPoint(x:bandLeft,y:rect.maxY));edge.addLine(to:CGPoint(x:right,y:rect.maxY))
                 ctx.stroke(edge,with:.color(c.opacity(0.45)),lineWidth:1)
             }
             // Price.
             var path=Path()
             for (i,p) in points.enumerated() {let pt=CGPoint(x:x(i),y:y(p.close));if i==0 {path.move(to:pt)} else {path.addLine(to:pt)}}
-            ctx.stroke(path,with:.color(Desk.ink),lineWidth:2.6)
+            plot.stroke(path,with:.color(Desk.ink),lineWidth:2.6)
             // Dynamic AVWAP (Swing strategy): each regime from its anchor pivot; the current
             // anchor's price is carried right as a thin dashed level.
             for (k,(l,pts)) in avwapLines.enumerated() {
                 let c=Self.avwapColor(l.kind)
                 if k==avwapLines.count-1,let a=pts.first,l.price>=lo,l.price<=hi {
                     var level=Path();level.move(to:CGPoint(x:x(a.0),y:y(l.price)));level.addLine(to:CGPoint(x:split,y:y(l.price)))
-                    ctx.stroke(level,with:.color(Desk.ink.opacity(0.7)),style:StrokeStyle(lineWidth:1.2,dash:[6,5]))
+                    plot.stroke(level,with:.color(Desk.ink.opacity(0.7)),style:StrokeStyle(lineWidth:1.2,dash:[6,5]))
                 }
                 var line=Path()
                 for (n,(i,p)) in pts.enumerated() {
                     let pt=CGPoint(x:x(i),y:y(p.value))
                     if n==0 {line.move(to:pt)} else {line.addLine(to:pt)}
                 }
-                ctx.stroke(line,with:.color(c),style:StrokeStyle(lineWidth:3,lineCap:.round,lineJoin:.round))
+                plot.stroke(line,with:.color(c),style:StrokeStyle(lineWidth:3,lineCap:.round,lineJoin:.round))
             }
             // Holding: highlight the path since the buy and mark the buy itself.
             let entryIndex=chart?.entry_mark.flatMap{m in points.firstIndex{$0.date==m.session}}
@@ -228,13 +247,13 @@ struct StageChartView:View {
                 var track=Path();track.move(to:CGPoint(x:x(e),y:y(m.price)))
                 for i in e+1..<max(e+1,points.count) {track.addLine(to:CGPoint(x:x(i),y:y(points[i].close)))}
                 let up=current>=m.price
-                ctx.stroke(track,with:.color(up ? Desk.green:Desk.red),lineWidth:4.5)
+                plot.stroke(track,with:.color(up ? Desk.green:Desk.red),lineWidth:4.5)
             }
             // Swing structure.
             if showSwing {
                 let index=Dictionary(points.enumerated().map{($1.date,$0)},uniquingKeysWith:{a,_ in a})
                 for s in swings {
-                    guard let i=index[s.date] else {continue}
+                    guard let i=index[s.date],points[i].close>=lo,points[i].close<=hi else {continue}
                     let high=s.label.hasPrefix("H") && s.label != "HL" || s.label=="LH"
                     // On the drawn close line, so the mark sits on the price it labels.
                     let pt=CGPoint(x:x(i),y:y(points[i].close))
@@ -250,10 +269,11 @@ struct StageChartView:View {
             if let d=discountPoints.last?.1 {
                 let n=chart?.discount_period ?? 50
                 let inside=d.high>=lo && d.low<=hi,pInside=d.premium_high>=lo && d.premium_low<=hi
-                tags.append((Text("디스카운트 \(n) "+money(d.low)+"–"+money(d.high)+(inside ? "":" ↓")).font(.system(size:12,weight:.semibold)).foregroundColor(Desk.green),
-                             inside ? y((max(d.low,lo)+min(d.high,hi))/2):size.height-30,Desk.green))
-                tags.append((Text("프리미엄 \(n) "+money(d.premium_low)+"–"+money(d.premium_high)+(pInside ? "":" ↑")).font(.system(size:12,weight:.semibold)).foregroundColor(Self.resistColor),
-                             pInside ? y((max(d.premium_low,lo)+min(d.premium_high,hi))/2):16,Self.resistColor))
+                // Off-range zones are listed under the chart ("화면 밖"), not tagged here.
+                if inside {tags.append((Text("디스카운트 \(n) "+money(d.low)+"–"+money(d.high)).font(.system(size:12,weight:.semibold)).foregroundColor(Desk.green),
+                                        y((max(d.low,lo)+min(d.high,hi))/2),Desk.green))}
+                if pInside {tags.append((Text("프리미엄 \(n) "+money(d.premium_low)+"–"+money(d.premium_high)).font(.system(size:12,weight:.semibold)).foregroundColor(Self.resistColor),
+                                         y((max(d.premium_low,lo)+min(d.premium_high,hi))/2),Self.resistColor))}
             }
             if let (l,pts)=avwapLines.last,let last=pts.last?.1,last.value>=lo,last.value<=hi {
                 let c=Self.avwapColor(l.kind)
@@ -275,6 +295,10 @@ struct StageChartView:View {
                     let support=bands.first{$0.kind=="support"}
                     let dip=max(s.stop,min(current,support.map{($0.low+$0.high)/2} ?? current))
                     up=[now,p(0.15,dip),p(0.35,max(current,s.pivot)+(s.target-max(current,s.pivot))*0.25),p(0.5,max(current,s.pivot)),p(0.85,s.target)]
+                case "pullback":
+                    // Stage 1 reference plan: a dip to the R:R 1.5 price, then the move toward T1.
+                    let dip=min(current,s.pivot)
+                    up=[now,p(0.2,dip),p(0.35,dip),p(0.55,dip+(s.target-dip)*0.45),p(0.85,s.target)]
                 case "breakout":
                     up=[now,p(0.25,s.pivot),p(0.4,s.pivot-(s.pivot-current)*0.4),p(0.55,s.pivot+(s.target-s.pivot)*0.2),p(0.85,s.target)]
                 default:

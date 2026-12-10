@@ -235,3 +235,18 @@ class EpisodeAndReferenceTests(unittest.TestCase):
             self.assertLess(r['zone_high'], b[-1]['close'])
             self.assertGreater(r['t1'], b[-1]['close'])
             self.assertEqual([x['kind'] for x in r['clusters']['bands']][:2], ['support', 'target'])
+
+
+class ReferenceChartTests(unittest.TestCase):
+    def test_reference_plan_draws_the_dip_to_stage_2(self):
+        from edge_lab.live import _chart
+        row = dict(stop=76.4, t1=79.0, max_entry=77.44, outcome='watching', reference_plan=True, zone_low=77.2, zone_high=78.1,
+                   clusters=dict(bands=[dict(low=77.2, high=78.1, kind='support')]))
+        chart = _chart({}, row, True)
+        self.assertEqual(chart['scenario']['kind'], 'pullback')
+        self.assertEqual(chart['scenario']['pivot'], 77.44)
+        self.assertIn('$77.44', chart['scenario']['success'])
+        self.assertEqual(len(chart['bands']), 1)
+        self.assertEqual(chart['levels'][0]['label'], '참고 손절')
+        planned = _chart({}, dict(row, reference_plan=False), True)
+        self.assertEqual(planned['scenario']['kind'], 'reaction')
