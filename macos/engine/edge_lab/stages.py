@@ -19,11 +19,14 @@ RULES = dict(
     # exit = a close below the stop sells at the next open, T1 limit sells everything, 60-session cap.
     # Per-strategy limits, entry and exit modes come from edge_lab.operating (defaults, or the
     # combination applied on the app's III page for signals from that day on).
-    version='stage-v3', plan='v3',
+    # stage-v3.1 (2026-12-10, user decision after edge_lab.more_trades): Discount 50/200 wait 15 sessions
+    # for the reaction bar (more trades, same edge on 2017-22 and 2023-); others keep 10.
+    version='stage-v3.1', plan='v3',
     # stage-v2 (2026-12-09, the one development revision): exit = initial stop or 20 sessions.
     exit_mode='stop_20d', hold_days=60,
     stop_buffer_atr=0.5, required_rr=1.5,  # 2026-12-10: relaxed from 2.0 (user decision)
     reaction_window=10, trigger_window=3,
+    reaction_windows={'Discount 50': 15, 'Discount 200': 15},
     reaction_volume=1.2, reaction_close_position=0.6, volume_average=20,
     rsi_floor=30.0,
     t1_time_stop=20, max_hold=40,
@@ -33,7 +36,13 @@ RULES = dict(
 # stage-v2.1 as it ran in the app until 2026-12-10 (comparison rows in edge_lab.rescore).
 REVERSAL = ('Discount 50', 'Discount 200', 'Discount 50 터치', 'Discount 200 터치', 'Harmonics')
 TREND = ('Swing AVWAP',)
-V2 = dict(RULES, version='stage-v2.1', plan='v2', hold_days=20)
+V2 = dict(RULES, version='stage-v2.1', plan='v2', hold_days=20, reaction_windows={})
+MAX_REACTION = max([RULES['reaction_window'], *RULES['reaction_windows'].values()])
+
+
+def reaction_window(strategy, rules=RULES):
+    """Sessions a signal of `strategy` waits for its reaction bar."""
+    return (rules.get('reaction_windows') or {}).get(strategy, rules['reaction_window'])
 
 
 @dataclass
@@ -269,7 +278,8 @@ def _apply(ep, plan):
 
 def run_episode_v3(data, signal, rules=RULES, live=False):
     """stage-v3. 1 signal -> 2 a plan exists at the signal close (shown, not a gate: the trade is
-    planned at the reaction bar, as tested) -> 3 the first reaction bar within 10 sessions, the
+    planned at the reaction bar, as tested) -> 3 the first reaction bar within 10 sessions (15 for
+    Discount 50/200, stage-v3.1), the
     strategy's limits and a plan at its close -> 4 the next session: buy at the open when it is at or
     under the max entry, else a limit there for that session -> 5 exit A."""
     from . import operating, plans
@@ -288,7 +298,7 @@ def run_episode_v3(data, signal, rules=RULES, live=False):
         ep.max_entry = plans.max_entry(p2)
     else:
         ep.note = why2
-    window_end = i + rules['reaction_window']
+    window_end = i + reaction_window(signal['strategy'], rules)
     last = min(len(bars) - 1, window_end)
     if last < window_end and not live:
         ep.outcome = 'incomplete'

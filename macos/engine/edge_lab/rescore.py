@@ -58,10 +58,10 @@ FILTERS = {
 
 
 
-def reaction(data, sig):
+def reaction(data, sig, window=REACTION):
     i = sig['index']
     rsi0 = data.rsi(i)
-    for d in range(i + 1, min(len(data.bars) - 1, i + REACTION + 1)):
+    for d in range(i + 1, min(len(data.bars) - 1, i + window + 1)):
         if is_reaction(data, sig, None, d, rsi0):
             return d
     return None
