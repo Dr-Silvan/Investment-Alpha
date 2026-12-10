@@ -142,6 +142,7 @@ private struct StagePerformancePanel:View {
         return VStack(alignment:.leading,spacing:12) {
             HStack {Text(title).font(.headline);Spacer();Text("\(c?.n ?? 0)건").font(.caption)}
             Text(period).font(.caption)
+            if let c,c.n>0,let m=c.mean {VerdictLine(n:c.n,mean:m)}
             if rsiOn,let r=rsiNow {
                 Label("\(Self.rsiText(Self.rsiKey(r))) · 신호일 RSI \(Int(r.rounded()))",systemImage:"waveform.path.ecg").font(.callout.weight(.semibold)).foregroundStyle(Desk.green)
                 if let p=plain,let w=p.win,let win=c?.win {
@@ -166,6 +167,8 @@ private struct StagePerformancePanel:View {
                     Text("손절 없이 20일 보유 \(pct(w)) · \(pct(m,signed:true)) → 계획대로 \(pct(win)) · \(pct(pm,signed:true))")
                         .font(.callout).foregroundStyle(pm>=m ? Desk.green:Desk.red)
                 }
+            } else if let c,c.n>0,let w=c.win {
+                UpDownBar(up:w,days:stage==5 ? nil:days)
             }
             if (c?.n ?? 0)==0 && !withGauge && !rsiOn {
                 Label(stage==current && stage>0 ? "과거엔 이 단계까지 간 적 없음 · 지금 회차가 처음":"이 기간에 이 단계까지 간 사례 없음",systemImage:"info.circle")
@@ -224,6 +227,44 @@ private struct StagePerformancePanel:View {
             Text("성공률은 매수·매도 각 0.1% 비용을 뺀 수익이 0보다 큰 비율입니다. 같은 종목의 반복 신호가 겹쳐 있어 검증 결과가 아니라 과거 기술 통계이며, S&P 500 · S&P 400 최종 판정에서 검증을 통과한 전략은 없습니다.")
                 .font(.caption).fixedSize(horizontal:false,vertical:true)
         }.padding(16)
+    }
+}
+
+/// One plain-language line on top of a card: did the past cases make or lose money on average.
+private struct VerdictLine:View {
+    let n:Int;let mean:Double
+    var body:some View {
+        let avg=String(format:"평균 %+.2f%% (%d건)",mean*100,n)
+        let few=n<30
+        let text=few ? "\(avg): 건수가 적어 우연일 수 있어요"
+            : mean>=0 ? "\(avg): 과거 같은 상황에서는 평균적으로 벌었어요"
+            : "\(avg): 과거 같은 상황에서는 평균적으로 잃었어요"
+        let color:Color=few ? Desk.yellow:(mean>=0 ? Desk.green:Desk.red)
+        let icon=few ? "questionmark.circle.fill":(mean>=0 ? "hand.thumbsup.fill":"hand.thumbsdown.fill")
+        return Label(text,systemImage:icon).font(.callout.weight(.semibold)).foregroundStyle(color)
+            .padding(.horizontal,10).padding(.vertical,6)
+            .background(color.opacity(0.12),in:RoundedRectangle(cornerRadius:8))
+    }
+}
+
+/// Up / down share of the plain hold (no stop): closed above or below the buy after N sessions.
+private struct UpDownBar:View {
+    let up:Double;let days:Int?
+    var body:some View {
+        let down=max(0,1-up)
+        let when=days.map {"\($0)일 뒤 "} ?? ""
+        VStack(alignment:.leading,spacing:6) {
+            GeometryReader {g in
+                HStack(spacing:2) {
+                    Rectangle().fill(Desk.green).frame(width:g.size.width*up)
+                    Rectangle().fill(Desk.red)
+                }.clipShape(RoundedRectangle(cornerRadius:4))
+            }.frame(height:12)
+            HStack(spacing:12) {
+                Label(when+String(format:"오름 %.1f%%",up*100),systemImage:"arrow.up.circle.fill").foregroundStyle(Desk.green)
+                Label(when+String(format:"내림 %.1f%%",down*100),systemImage:"arrow.down.circle.fill").foregroundStyle(Desk.red)
+            }.font(.callout.weight(.medium))
+        }
     }
 }
 
