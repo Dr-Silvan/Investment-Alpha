@@ -144,7 +144,6 @@ private struct StagePerformancePanel:View {
         return VStack(alignment:.leading,spacing:12) {
             HStack {Text(title).font(.headline);Spacer();Text("\(c?.n ?? 0)건").font(.caption)}
             Text(period).font(.caption)
-            if let c,c.n>0,let m=c.mean {VerdictLine(n:c.n,mean:m)}
             if rsiOn,let r=rsiNow {
                 Label("\(Self.rsiText(Self.rsiKey(r))) · 신호일 RSI \(Int(r.rounded()))",systemImage:"waveform.path.ecg").font(.callout.weight(.semibold)).foregroundStyle(Desk.green)
                 if let p=plain,let w=p.win,let win=c?.win {
@@ -233,23 +232,6 @@ private struct StagePerformancePanel:View {
             Text("성공률은 매수·매도 각 0.1% 비용을 뺀 수익이 0보다 큰 비율입니다. 같은 종목의 반복 신호가 겹쳐 있어 검증 결과가 아니라 과거 기술 통계이며, S&P 500 · S&P 400 최종 판정에서 검증을 통과한 전략은 없습니다.")
                 .font(.caption).fixedSize(horizontal:false,vertical:true)
         }.padding(16)
-    }
-}
-
-/// One plain-language line on top of a card: did the past cases make or lose money on average.
-private struct VerdictLine:View {
-    let n:Int;let mean:Double
-    var body:some View {
-        let avg=String(format:"평균 %+.2f%% (%d건)",mean*100,n)
-        let few=n<30
-        let text=few ? "\(avg): 건수가 적어 우연일 수 있어요"
-            : mean>=0 ? "\(avg): 과거 같은 상황에서는 평균적으로 벌었어요"
-            : "\(avg): 과거 같은 상황에서는 평균적으로 잃었어요"
-        let color:Color=few ? Desk.yellow:(mean>=0 ? Desk.green:Desk.red)
-        let icon=few ? "questionmark.circle.fill":(mean>=0 ? "hand.thumbsup.fill":"hand.thumbsdown.fill")
-        return Label(text,systemImage:icon).font(.callout.weight(.semibold)).foregroundStyle(color)
-            .padding(.horizontal,10).padding(.vertical,6)
-            .background(color.opacity(0.12),in:RoundedRectangle(cornerRadius:8))
     }
 }
 
@@ -463,24 +445,34 @@ extension StagePerformancePanel {
         }
         if let c=shown,c.n>0,c.n<30 {now.append(NarrativeLine(text:"건수가 적어(30건 미만) 우연일 수 있어요.",tone:.note))}
         out.append(NarrativeSection(title:"지금 숫자가 말하는 것",lines:now))
-        // 2) What did better in the past.
-        var past:[NarrativeLine]=[]
-        if (1...3).contains(stage),let cur=base,let cm=cur.mean {
-            var best:(s:Int,c:StageStatCell)?
+        // 2) Buy now or wait, per signal: E_now = mean(now); E_wait = P(now→k) × mean(k), a missed stage = no trade (0%).
+        // Uses the 선착순 (plan) cells on stages 2–4 whatever the checkbox, else the chosen days. P uses the '20' counts.
+        var decide:[NarrativeLine]=[]
+        func key(_ s:Int)->String {(2...4).contains(s) ? "plan":String(days)}
+        func risk(_ c:StageStatCell)->String {c.hit_stop.map{", 손절 먼저 \(p0($0))"} ?? ""}
+        if (1...3).contains(stage),let cur=u.stats[strategy]?[String(stage)]?[key(stage)],let cm=cur.mean,
+           let n0=u.stats[strategy]?[String(stage)]?["20"]?.n,n0>0 {
+            decide.append(NarrativeLine(text:"지금 사면: 신호 1번당 평균 \(p2(cm))\(risk(cur)) (\(cur.n)건)",tone:cm>=0 ? .good:.bad))
+            var best:(s:Int,ev:Double,c:StageStatCell)?
             for s in (stage+1)...4 {
-                let key=plan && (2...4).contains(s) ? "plan":String(days)
-                guard let c=u.stats[strategy]?[String(s)]?[key],c.n>=30,let m=c.mean else {continue}
-                if m>=(best?.c.mean ?? -1) {best=(s,c)}
+                guard let c=u.stats[strategy]?[String(s)]?[key(s)],c.n>=30,let m=c.mean,let ns=u.stats[strategy]?[String(s)]?["20"]?.n else {continue}
+                let p=min(1,Double(ns)/Double(n0))
+                let ev=p*m
+                decide.append(NarrativeLine(text:"Stage \(Self.names[s])까지 기다리면: 갈 확률 \(p0(p)), 가서 사면 평균 \(p2(m))\(risk(c)) → 신호 1번당 \(p2(ev))",tone:.plain))
+                if ev>(best?.ev ?? -1) {best=(s,ev,c)}
             }
-            if let b=best,let bm=b.c.mean {
-                let stopBetter=plan ? ((cur.hit_stop ?? 0)-(b.c.hit_stop ?? 0)>=0.10):false
-                if bm-cm>=0.003 || stopBetter {
-                    var t="Stage \(Self.names[b.s])까지 기다렸다면 평균 \(p2(cm)) → \(p2(bm))"
-                    if plan,let a=cur.hit_stop,let z=b.c.hit_stop {t+=", 손절 먼저 \(p0(a)) → \(p0(z))"}
-                    past.append(NarrativeLine(text:t+"였어요.",tone:.good))
-                } else {past.append(NarrativeLine(text:"다음 단계까지 기다려도 과거 결과는 비슷했어요.",tone:.plain))}
-            }
+            if let b=best {
+                let diff=b.ev-cm
+                var t=abs(diff)<0.003 ? "과거 통계상 기대값은 지금 사는 것과 기다리는 것이 비슷했어요."
+                    : diff>0 ? "과거 통계상 기대값은 Stage \(Self.names[b.s])까지 기다리는 쪽이 \(p2(diff))p 더 컸어요."
+                    : "과거 통계상 기대값은 지금 사는 쪽이 \(p2(-diff))p 더 컸어요."
+                if let a=cur.hit_stop,let z=b.c.hit_stop,a-z>=0.10 {t+=" 대신 손절 위험은 기다리는 쪽이 \(p0(a)) → \(p0(z))로 낮았어요."}
+                decide.append(NarrativeLine(text:t,tone:.good))
+                decide.append(NarrativeLine(text:"기다리다 그 단계에 못 가면 거래하지 않은 것(0%)으로 쳤어요. S&P 500 전체, 손절·1차 목표를 지킨 결과 기준이에요.",tone:.note))
+            } else {decide.append(NarrativeLine(text:"다음 단계의 과거 건수가 적어(30건 미만) 비교하지 않았어요.",tone:.note))}
         }
+        if !decide.isEmpty {out.append(NarrativeSection(title:"지금 살까, 기다릴까",lines:decide))}
+        var past:[NarrativeLine]=[]
         if withGauge,let g=ticker?.gauge {
             let buy=g.votes.values.filter{$0==1}.count
             let curKey="c:\(buy)-\(g.votes.values.filter{$0 == -1}.count)"
