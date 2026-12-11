@@ -47,6 +47,15 @@ private struct DecisionStageEvidence:Decodable {let session:String;let reason:St
 private struct DecisionTransition:Decodable {let session:String;let reason:String}
 private struct DecisionCondition:Decodable {let status:String;let reason:String}
 private struct DecisionPlan:Decodable {let status:String;let entry:Double?;let stop:Double?;let target:Double?;let max_entry:Double?;let rr:Double?;let entry_quality:String?;let note:String?;let stop_basis:[DecisionBasis];let target_basis:DecisionBasis?}
+/// Today's close above the plan's max entry: what buying now would look like.
+private struct PullbackNow {
+    let close:Double;let rr:Double?;let gap:Double
+    var gapText:String {String(format:"지정가까지 %.1f%% 더 내려와야 합니다 (현재 $%.2f)",gap*100,close)}
+    var nowText:String {
+        let r:String=rr.map{String(format:"%.2f",$0)} ?? "—"
+        return String(format:"지금 사면 ($%.2f) · 손익비 1 : ",close)+r
+    }
+}
 private struct DecisionBasis:Decodable {let source:String;let price:Double;let as_of:String;let tier:String}
 private struct DecisionBar:Decodable {let date:String;let close:Double}
 private struct DecisionClusters:Decodable {let status:String;let items:[DecisionCluster]}
@@ -228,7 +237,7 @@ struct DecisionWorkspace:View {
                                     VStack(alignment:.leading,spacing:6) {
                                         Label("지금은 진입 불가 · $"+number(x.plan.max_entry)+" 이하로 내려오면 검토",systemImage:"hand.raised.fill")
                                             .font(.headline).foregroundStyle(Desk.red)
-                                        Text(String(format:"지정가까지 %.1f%% 더 내려와야 합니다 (현재 $%@)",w.gap*100,number(w.close)))
+                                        Text(w.gapText)
                                             .font(.callout)
                                     }.padding(12).frame(maxWidth:.infinity,alignment:.leading).background(Desk.red.opacity(0.08)).cornerRadius(8)
                                 }
@@ -241,7 +250,7 @@ struct DecisionWorkspace:View {
                                 }
                                 HStack {Text("손익비 1 : "+number(x.plan.rr));Spacer();Text("최대 진입가 $"+number(x.plan.max_entry))}
                                 if let w=wait {
-                                    Text("지금 사면 ($"+number(w.close)+") · 손익비 1 : "+(w.rr.map{number($0)} ?? "—"))
+                                    Text(w.nowText)
                                         .font(.headline).foregroundStyle(Desk.red)
                                 }
                                 if let note=x.plan.note {Text("진입가 기준 · "+note).font(.callout)}
@@ -323,11 +332,11 @@ struct DecisionWorkspace:View {
     /// When the latest close is above the plan's max entry and the plan is not a held position,
     /// the shown entry is a limit waiting for a pullback: return the close, the R:R if bought now,
     /// and how far price must fall to reach the limit.
-    private func pullbackWait(_ x:DecisionItem)->(close:Double,rr:Double?,gap:Double)? {
+    private func pullbackWait(_ x:DecisionItem)->PullbackNow? {
         guard let c=x.chart.last?.close,let mx=x.plan.max_entry,let e=x.plan.entry,let st=x.plan.stop,let t=x.plan.target,
               c>mx,x.plan.note != "보유 중 진입가" else {return nil}
         let rr:Double? = c>st ? (t-c)/(c-st) : nil
-        return (c,rr,max(0,1-e/c))
+        return PullbackNow(close:c,rr:rr,gap:max(0,1-e/c))
     }
     private func qualityText(_ p:DecisionPlan)->String {
         if p.entry_quality=="rr_satisfied" {return "손익비 조건 충족"}
