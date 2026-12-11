@@ -87,7 +87,7 @@ def work():
         # snapshots have no free history, so collect them forward each session.
         # Detached background process; never blocks or changes primary alerts.
         import subprocess, sys
-        subprocess.Popen([sys.executable, '-m', 'edge_lab.midterm.snapshots', '--root', str(ROOT),
+        subprocess.Popen([sys.executable, '-m', 'edge_lab.midterm.daily', '--root', str(ROOT),
                           '--session', session], cwd=str(Path(__file__).resolve().parent),
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     except Exception as error:
