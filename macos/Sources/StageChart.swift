@@ -459,7 +459,12 @@ struct SignalSummaryReply:Decodable {let ok:Bool;let rows:[SignalSummaryRow];let
 struct DeskEntry:Identifiable,Equatable {
     let id:String;let ticker:String;let session:String;let eventID:String?;let tracked:Bool;let isNew:Bool
 }
-struct StageTrackerItem:Decodable {let ticker:String;let strategy:String;let signal_session:String;let stage:Int;let first_seen:String?}
+struct StageTrackerItem:Decodable {
+    let ticker:String;let strategy:String;let signal_session:String;let stage:Int;let first_seen:String?
+    /// When tracking really began: first_seen was back-filled with one day for older entries, so the
+    /// earlier of it and the episode's signal session decides NEW vs 추적.
+    var started:String {min(first_seen ?? signal_session,signal_session)}
+}
 struct StageTrackerState:Decodable {let session:String;let tracked:[String:StageTrackerItem]}
 enum StageTrackerFile {
     static var url:URL {FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/PulseDesk/engine/data/stage_tracker.json")}

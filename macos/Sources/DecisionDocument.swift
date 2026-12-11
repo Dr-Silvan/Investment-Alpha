@@ -91,7 +91,7 @@ struct DecisionWorkspace:View {
         let shown=selectedDate==nil ? events.filter{$0.session==newest}:events
         // A ticker already being tracked since an earlier day is not a new entry, even with a new signal today.
         var older=Set<String>()
-        for item in tracker?.tracked.values.map({$0}) ?? [] where (item.first_seen ?? item.signal_session)<latest {older.insert(item.ticker)}
+        for item in tracker?.tracked.values.map({$0}) ?? [] where item.started<latest {older.insert(item.ticker)}
         var list=shown.map{e in
             DeskEntry(id:e.id,ticker:e.ticker,session:e.session,eventID:e.id,tracked:older.contains(e.ticker),
                       isNew:e.session==latest && !older.contains(e.ticker))
@@ -104,7 +104,7 @@ struct DecisionWorkspace:View {
             for item in t.tracked.values.sorted(by:{($0.stage,$0.ticker)>($1.stage,$1.ticker)})
             where !today.contains(item.ticker) && !added.contains(item.ticker) && (tickerFilter==nil || item.ticker==tickerFilter) {
                 added.insert(item.ticker)
-                list.append(DeskEntry(id:"tracked|"+item.ticker,ticker:item.ticker,session:day,eventID:nil,tracked:true,isNew:item.first_seen==day))
+                list.append(DeskEntry(id:"tracked|"+item.ticker,ticker:item.ticker,session:day,eventID:nil,tracked:true,isNew:item.started==day))
             }
         }
         let order=Dictionary(list.enumerated().map{($1.id,$0)},uniquingKeysWith:{a,_ in a})
