@@ -18,11 +18,13 @@ VALIDATION = ('S&P 600 소형주 확인(2026-12-10, 같은 종목 무작위 진�
 PRINCIPLES = [
     '0 환경: 시장(SPY 200일선·EMA21/50)과 종목 EMA21/50/89 배열로 A·B·C 등급. 막지 않고 비중만 조절',
     '1 신호: Discount 50/200, Swing AVWAP, Harmonics의 매수 후보',
-    '2 자리: 근거 2개 이상 겹친 손절 구간(0.5~2 ATR 아래)과 첫 강한 목표 구간, 손익비 1.5:1 이상',
+    '2 자리: 근거 2개 이상 겹친 손절 구간(0.5~2 ATR 아래)과 첫 강한 목표 구간, 손익비 1.5:1 이상. '
+    'Discount 200·Swing AVWAP은 구조 손절(디스카운트 구간 바닥 / AVWAP 기준 저점 − 0.25 ATR)과 손익비 1.5 이상 첫 저항',
     '3 반응: 15거래일(Swing AVWAP은 10거래일) 안에 반전 봉 + 거래량 20일 평균 1.2배 이상(역추세형은 RSI 회복, Discount는 박스 상단 회복). '
     'Discount는 반응 봉 거래량 1.5배 미만, Swing AVWAP은 ATR이 가격의 3% 이상일 때만',
     '4 진입: 반응 봉 다음 날 장 시작 예약 매수. 시가가 매수 상한 이하면 시가, 넘으면 상한 지정가(당일만)',
-    '5 관리: 종가가 손절선 아래면 다음 날 시가 매도 · 1차 목표 지정가 전부 매도 · 최대 60거래일',
+    '5 관리: 종가가 손절선 아래면 다음 날 시가 매도 · 1차 목표 지정가 전부 매도 · 최대 60거래일 '
+    '(Discount 200·Swing AVWAP은 1차 목표 절반 · 2차 목표 절반, 1차 뒤 손절을 매수가로)',
 ]
 STATUS = {
     'watching': '관찰 중',
@@ -54,7 +56,8 @@ ENTRY_TEXT = {
     'limit3': '시가 ≤ {cap}면 시가, 아니면 {cap} 지정가(3거래일)',
     'open': '장 시작 시장가 예약 매수(상한 없음)',
 }
-EXIT_TEXT = {'A': '1차 목표 지정가 전부', 'B': '1차 목표 위 마감 시 2차 목표까지 보유', 'C': '절반 1차 목표 · 절반 보유'}
+EXIT_TEXT = {'A': '1차 목표 지정가 전부', 'B': '1차 목표 위 마감 시 2차 목표까지 보유', 'C': '절반 1차 목표 · 절반 보유',
+             'H': '1차 목표 절반 · 2차 목표 절반, 1차 체결 뒤 남은 절반 손절은 매수가로'}
 
 
 def rule_text(cfg, cap=None):
@@ -211,7 +214,7 @@ def entry_window(ep, last_date, last_index):
     rr = (ep.t1 - ep.trigger) / (ep.trigger - ep.stop) if ep.trigger > ep.stop else None
     cfg = getattr(ep, '_config', None) or {}
     entry, exit_ = rule_text(cfg, ep.max_entry)
-    return dict(trigger=ep.trigger, max_entry=ep.max_entry, stop=ep.stop, target=ep.t1, rr=rr,
+    return dict(trigger=ep.trigger, max_entry=ep.max_entry, stop=ep.stop, target=ep.t1, target2=getattr(ep, 't2', None), rr=rr,
                 sessions_left=left, start=days[0] if days else None, until=days[-1] if days else None,
                 mode=cfg.get('entry', 'limit1'), rule=f'{entry}. 산 뒤에는 {exit_}.')
 
@@ -601,8 +604,11 @@ def app_document(view, strategy_id, close):
         lifecycle = 'Active'
         focus = row['status_text']
     if row and row['outcome'] == 'holding':
+        half = (row.get('config') or {}).get('exit') == 'H'
+        goal = (f"1차 목표 {_money(row['t1'])} 절반 · 2차 목표 {_money(row.get('t2') or row['t1'])} 절반 지정가"
+                if half else f"1차 목표 {_money(row['t1'])} 지정가")
         focus = (f"5단계 · 보유 중 · 종가가 손절 {_money(row['stop'])} 아래면 다음 날 시가 매도, "
-                 f"1차 목표 {_money(row['t1'])} 지정가, 최대 {RULES['hold_days']}거래일")
+                 f"{goal}, 최대 {RULES['hold_days']}거래일")
     transitions = []
     if row:
         transitions.append(dict(session=row['session'], reason='1단계 매수 후보'))
@@ -643,6 +649,7 @@ def app_document(view, strategy_id, close):
         rr = (row['t1'] - entry) / (entry - row['stop']) if entry > row['stop'] else None
         ok = entry <= row['max_entry'] and not row.get('reference_plan')
         plan = dict(status='valid', entry=entry, stop=row['stop'], target=row['t1'], max_entry=row['max_entry'], rr=rr,
+                    target2=row.get('t2'), exit=(row.get('config') or {}).get('exit', 'A'),
                     entry_quality='rr_satisfied' if ok else 'rr_short',
                     note=('보유 중 진입가' if row['outcome'] == 'holding' else '매수 상한(다음 날 시가 또는 지정가)' if row.get('trigger')
                           else ('참고 계획 · ' if row.get('reference_plan') else '') + '지지 구간 상단 지정가' if at_zone else '현재 종가 기준'),

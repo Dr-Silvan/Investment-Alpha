@@ -3,7 +3,8 @@
 Every signal of the five app strategies is traded with every toggle OFF, and each trade keeps the
 values the toggles test (grade, signal RSI, reaction volume, ATR %, R:R, target strength), so the app
 can switch a toggle and recount instantly. The plan-changing choices are traded both ways up front:
-stop window on/off x entry (limit1, open, limit3) x exit (A, B, C) x stop on/off = 36 combinations.
+plan (w1 zone stop in 0.5-2 ATR / w0 zone stop anywhere / ws structural stop) x entry (limit1, open, limit3)
+x exit (A, B, C, H) x stop on/off = 72 combinations.
 
 Same rules as edge_lab.stages run_episode_v3 / edge_lab.rescore: first reaction bar within 10
 sessions (15 for Discount 50/200 and the touch variants), plan at its close (edge_lab.planning), 10bps per side, 60-session cap. Excess = return
@@ -30,11 +31,11 @@ from .planning import plan_at
 from .rescore import bench_curve, reaction
 from .stages import TickerData, reaction_window
 
-VERSION = 'trade-book-3'  # stage-v3.1: Discount 50/200 and touch variants reaction window 15
+VERSION = 'trade-book-4'  # 2026-12-11: plan 'ws' (structural stop) and exit H added
 STRATEGIES = operating.STRATEGIES
 ENTRIES = ('limit1', 'open', 'limit3')
-EXITS = ('A', 'B', 'C')
-WINDOWS = {'w1': (plans.STOP_MIN, plans.STOP_MAX), 'w0': (0.0, 99.0)}
+EXITS = ('A', 'B', 'C', 'H')
+WINDOWS = {'w1': (plans.STOP_MIN, plans.STOP_MAX), 'w0': (0.0, 99.0), 'ws': (0.0, 99.0)}  # ws = structural plan
 COMBOS = [f'{w}|{e}|{x}|{s}' for w in WINDOWS for e in ENTRIES for x in EXITS for s in ('s1', 's0')]
 CODE = {'target': 't', 'target2': 'T', 'stop': 's', 'raised_stop': 'S', 'runner_sell': 'r', 'time': 'm'}
 
@@ -49,6 +50,12 @@ def default_ok(strategy, row):
     return (operating.rsi_ok(cfg, row['rsi']) and operating.grade_ok(cfg, row['g'])
             and (not cfg['reaction_volume'] or (row['vol'] is not None and row['vol'] < 1.5))
             and (not cfg['volatility'] or (row['atrp'] is not None and row['atrp'] >= 0.03)))
+
+
+def default_combo(strategy):
+    cfg = operating.default(strategy)
+    w = 'ws' if cfg.get('plan') == 'structure' else 'w1' if cfg['stop_window'] else 'w0'
+    return f"{w}|{cfg['entry']}|{cfg['exit']}|{'s1' if cfg['stop'] else 's0'}"
 
 
 def ticker_trades(data, signals):
@@ -72,7 +79,7 @@ def ticker_trades(data, signals):
                    atrp=atr / bars[r]['close'] if atr else None, plans={}, res={})
         made = {}
         for w, window in WINDOWS.items():
-            plan, _ = plan_at(data, sig, r, window=window)
+            plan, _ = plan_at(data, sig, r, window=window, mode='structure' if w == 'ws' else 'zone')
             made[w] = plan
             row['plans'][w] = None if plan is None else (plan['rr'], plan['t1_zone']['strength'] >= 3)
             for e_mode in ENTRIES:
@@ -94,7 +101,7 @@ def ticker_trades(data, signals):
                         b = bench[res['held']] if res['held'] < len(bench) else None
                         row['res'][key] = (res['ret'], None if b is None else res['ret'] - b,
                                            CODE.get(res['first'], 'm'))
-                        if key == 'w1|limit1|A|s1' and res['first'] == 'target' and default_ok(s, row):
+                        if key == default_combo(s) and res['first'] == 'target' and default_ok(s, row):
                             examples[s] = example(data, sig, r, e, price, plan, res)
         rows.append(row)
     return rows, examples

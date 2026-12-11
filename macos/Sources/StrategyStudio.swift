@@ -41,8 +41,11 @@ final class TradeBook {
 struct OpConfig:Codable,Equatable {
     var grade:String;var rsi:String;var stop_window:Bool;var rr2:Bool;var strong_target:Bool
     var reaction_volume:Bool;var volatility:Bool;var entry:String;var exit:String;var stop:Bool
-    var combo:String {(stop_window ? "w1":"w0")+"|"+entry+"|"+exit+"|"+(stop ? "s1":"s0")}
-    var windowKey:String {stop_window ? "w1":"w0"}
+    /// 'zone' (stop at a support zone, stop_window applies) or 'structure' (2026-12-11: Discount zone bottom / AVWAP swing low).
+    var plan:String?
+    var structural:Bool {plan=="structure"}
+    var combo:String {windowKey+"|"+entry+"|"+exit+"|"+(stop ? "s1":"s0")}
+    var windowKey:String {structural ? "ws":stop_window ? "w1":"w0"}
 }
 struct OpHistory:Decodable,Identifiable {
     let strategy:String;let from:String;let config:OpConfig;let at:String?
@@ -205,13 +208,16 @@ enum StudioText {
     static let grade=["all":"모든 등급","AB":"A·B 등급만","A":"A 등급만"]
     static let rsi=["all":"제한 없음","<30":"RSI 30 미만","30-40":"RSI 30~40","40+":"RSI 40 이상"]
     static let entry=["limit1":"시가 ≤ 상한이면 시가, 아니면 상한 지정가(당일)","open":"장 시작 시장가(상한 없음)","limit3":"시가 ≤ 상한이면 시가, 아니면 상한 지정가(3일)"]
-    static let exit=["A":"1차 목표 지정가 전부","B":"1차 목표 위 마감 시 2차 목표까지 보유","C":"절반 1차 목표 · 절반 보유"]
+    static let exit=["A":"1차 목표 지정가 전부","B":"1차 목표 위 마감 시 2차 목표까지 보유","C":"절반 1차 목표 · 절반 보유",
+                     "H":"1차 목표 절반 · 2차 목표 절반, 1차 체결 뒤 손절을 매수가로"]
     static let signal=["Discount 50":"Discount 50 매수 후보(구간 안, RSI 조건 포함)","Discount 200":"Discount 200 매수 후보(구간 안, RSI 조건 포함)",
                        "Discount 50 터치":"저가가 Discount 50 상단에 닿음 · 10거래일 안 반복은 한 회차","Discount 200 터치":"저가가 Discount 200 상단에 닿음 · 10거래일 안 반복은 한 회차",
                        "Swing AVWAP":"Dynamic AVWAP 매수 후보"]
     /// Stage 0-5 rule lines for a config.
     static func stages(_ strategy:String,_ c:OpConfig)->[(String,String)] {
-        var s2="근거 2개 이상 겹친 손절 구간"+(c.stop_window ? "(진입 0.5~2 ATR 아래)":"(3 ATR 안 어디든)")+" · 6 ATR 안 첫 강한 구간까지 목표 · 손익비 "+(c.rr2 ? "2":"1.5")+" 이상"
+        var s2=c.structural
+            ? (strategy=="Swing AVWAP" ? "AVWAP 기준 저점":"디스카운트 구간 바닥")+" − 0.25 ATR 손절 (바로 아래 저점·패턴·라운드 넘버가 있으면 그 아래) · 손익비 "+(c.rr2 ? "2":"1.5")+" 이상 되는 첫 근거 2개 이상 저항까지 목표"
+            : "근거 2개 이상 겹친 손절 구간"+(c.stop_window ? "(진입 0.5~2 ATR 아래)":"(3 ATR 안 어디든)")+" · 6 ATR 안 첫 강한 구간까지 목표 · 손익비 "+(c.rr2 ? "2":"1.5")+" 이상"
         if c.strong_target {s2+=" · 목표 근거 3개 이상만"}
         var s3=(strategy.hasPrefix("Discount") ? "15":"10")+"거래일 안 반전 봉 + 거래량 1.2배 이상, 그 종가로 계획 다시 계산"
         if c.reaction_volume {s3+=" · 반응 봉 거래량 1.5배 미만"}
@@ -336,7 +342,10 @@ private struct ToggleLabView:View {
             row("1 신호") {Picker("",selection:c.rsi) {Text("RSI 무관").tag("all");Text("30 미만").tag("<30");Text("30~40").tag("30-40");Text("40 이상").tag("40+")}.pickerStyle(.segmented).frame(width:380)}
             Divider()
             row("2 자리") {
-                Toggle("손절 거리 0.5~2 ATR (좁은 손절은 손절 64%)",isOn:c.stop_window)
+                Picker("",selection:Binding(get:{c.wrappedValue.plan ?? "zone"},set:{c.wrappedValue.plan=$0})) {
+                    Text("지지 구간 손절").tag("zone");Text("구조 손절 (구간 바닥·기준 저점)").tag("structure")
+                }.pickerStyle(.segmented).frame(width:380)
+                Toggle("손절 거리 0.5~2 ATR (좁은 손절은 손절 64%)",isOn:c.stop_window).disabled(c.wrappedValue.structural)
                 Toggle("손익비 2 이상만",isOn:c.rr2)
                 Toggle("목표 근거 3개 이상만",isOn:c.strong_target)
             }
@@ -349,7 +358,7 @@ private struct ToggleLabView:View {
             row("4 진입") {Picker("",selection:c.entry) {Text("상한 지정가 1일").tag("limit1");Text("시가 시장가").tag("open");Text("상한 지정가 3일").tag("limit3")}.pickerStyle(.segmented).frame(width:380)}
             Divider()
             row("5 관리") {
-                Picker("",selection:c.exit) {Text("1차 목표 전부").tag("A");Text("뚫으면 보유").tag("B");Text("절반+보유").tag("C")}.pickerStyle(.segmented).frame(width:380)
+                Picker("",selection:c.exit) {Text("1차 목표 전부").tag("A");Text("뚫으면 보유").tag("B");Text("절반+보유").tag("C");Text("절반+2차 목표").tag("H")}.pickerStyle(.segmented).frame(width:480)
                 Toggle("종가 손절 (끄면 1차 목표나 60거래일까지 보유)",isOn:c.stop)
             }
         }.toggleStyle(.checkbox).font(.system(size:14)).padding(.horizontal,14).background(Desk.sheet,in:RoundedRectangle(cornerRadius:10))

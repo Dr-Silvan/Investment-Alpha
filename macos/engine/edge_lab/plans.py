@@ -123,6 +123,8 @@ def enter(bars, r, plan, mode):
 
 def simulate(bars, e, entry, plan, exit_mode, confirm=1, max_hold=MAX_HOLD):
     """Walk from fill bar e. Returns dict(ret, how, held, first, capped) or None (history ends)."""
+    if exit_mode == 'H':
+        return simulate_half(bars, e, entry, plan, max_hold)
     t2 = plan['t2']
     runner_ok = exit_mode in ('B', 'C') and t2 is not None
     if not runner_ok:
@@ -172,6 +174,52 @@ def simulate(bars, e, entry, plan, exit_mode, confirm=1, max_hold=MAX_HOLD):
                     leg['sell_open'] = 'runner_sell'
         if all(leg['done'] for leg in legs):
             break
+    capped = False
+    for leg in legs:
+        if not leg['done']:
+            fills.append((leg['w'], bars[d]['close']))
+            leg['done'] = 'time'
+            first = first or 'time'
+            capped = True
+    gross = sum(w * p * (1 - COST) for w, p in fills)
+    return dict(ret=gross / (entry * (1 + COST)) - 1, held=d - e, first=first, capped=capped,
+                how='/'.join(leg['done'] for leg in legs))
+
+
+def simulate_half(bars, e, entry, plan, max_hold=MAX_HOLD):
+    """Exit H (2026-12-11): half at the T1 limit, half at the T2 limit (T1 when there is no T2); after
+    the T1 fill the rest's stop moves up to the entry price. A close below the stop sells what is left
+    at the next open; the close after max_hold sessions sells the rest. Same result shape as simulate."""
+    last = e + max_hold
+    if last >= len(bars):
+        return None
+    t2 = plan['t2'] if plan.get('t2') is not None else plan['t1']
+    legs = [dict(w=0.5, t=plan['t1'], done=None), dict(w=0.5, t=t2, done=None)]
+    stop, sell_open, fills, first, hit1 = plan['stop'], False, [], None, False
+    for d in range(e, last + 1):
+        b = bars[d]
+        if sell_open:
+            for leg in legs:
+                if not leg['done']:
+                    fills.append((leg['w'], b['open']))
+                    leg['done'] = 'raised_stop' if hit1 else 'stop'
+            first = first or ('raised_stop' if hit1 else 'stop')
+            break
+        for k, leg in enumerate(legs):
+            if leg['done']:
+                continue
+            price = b['open'] if d > e and b['open'] >= leg['t'] else leg['t'] if b['high'] >= leg['t'] else None
+            if price is not None:
+                fills.append((leg['w'], price))
+                leg['done'] = 'target' if k == 0 else 'target2'
+                first = first or 'target'
+        if legs[0]['done'] and not hit1:
+            hit1 = True
+            stop = max(stop, entry)
+        if all(leg['done'] for leg in legs):
+            break
+        if b['close'] < stop:
+            sell_open = True
     capped = False
     for leg in legs:
         if not leg['done']:

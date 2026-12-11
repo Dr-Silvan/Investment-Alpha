@@ -47,7 +47,10 @@ private struct DecisionDivergence:Decodable {let indicator:String;let vote:Strin
 private struct DecisionStageEvidence:Decodable {let session:String;let reason:String}
 private struct DecisionTransition:Decodable {let session:String;let reason:String}
 private struct DecisionCondition:Decodable {let status:String;let reason:String}
-private struct DecisionPlan:Decodable {let status:String;let entry:Double?;let stop:Double?;let target:Double?;let max_entry:Double?;let rr:Double?;let entry_quality:String?;let note:String?;let stop_basis:[DecisionBasis];let target_basis:DecisionBasis?}
+private struct DecisionPlan:Decodable {let status:String;let entry:Double?;let stop:Double?;let target:Double?;let max_entry:Double?;let rr:Double?;let entry_quality:String?;let note:String?;let stop_basis:[DecisionBasis];let target_basis:DecisionBasis?
+    /// 2nd target and exit mode ('H' = half at each target, stop to entry after the first).
+    var target2:Double?=nil;var exit:String?=nil
+}
 /// Virtual trade measured from the latest close (or the real entry of a held position), never from a hypothetical fill.
 private struct TradeBasis {
     let price:Double;let held:Bool;let stop:Double;let target:Double
@@ -85,6 +88,8 @@ struct DecisionWorkspace:View {
     @State private var summary:[String:SignalSummaryRow]=[:]
     @State private var summarizing=false
     @State private var showTable=false
+    /// Account size for the suggested share count (1% of it at risk per trade); 0 = not set.
+    @AppStorage("riskAccountUSD") private var riskAccount:Double=0
     /// Documents already read, kept across date/ticker changes for this app run (key: entry id + session).
     @MainActor private static var cache:[String:DecisionItem]=[:]
     nonisolated private static func key(_ e:DeskEntry)->String {e.id+"|"+e.session}
@@ -316,10 +321,28 @@ struct DecisionWorkspace:View {
         HStack {Text("손실 \(number(t.loss))%").foregroundStyle(Desk.red);Spacer();Text("수익 "+(t.gain>=0 ? "+":"")+number(t.gain)+"%").foregroundStyle(Desk.green)}
         GeometryReader {g in HStack(spacing:0) {Rectangle().fill(Desk.red).frame(width:g.size.width*t.redShare);Rectangle().fill(Desk.green)}}.frame(height:12).cornerRadius(6)
         HStack {Text("손익비 1 : "+number(t.rr));Spacer();Text("최대 진입가 $"+number(x.plan.max_entry))}
+        if x.plan.exit=="H" {
+            Text("청산 · 1차 목표 $"+number(t.target)+"에서 절반, 2차 목표 $"+number(x.plan.target2 ?? t.target)+"에서 절반 · 1차 체결 뒤 남은 절반의 손절은 매수가로")
+                .font(.callout).fixedSize(horizontal:false,vertical:true)
+        }
+        positionSize(t)
         Text(t.held ? "보유 진입가 기준":"현재가 기준 · 계획 지정가 $"+number(x.plan.entry)+(x.plan.note.map{" ("+$0+")"} ?? "")).font(.callout)
         Label((t.rr ?? 0)>=1.5 ? "손익비 조건 충족":"손익비 기준(1.5) 미달",systemImage:(t.rr ?? 0)>=1.5 ? "checkmark.circle.fill":"exclamationmark.triangle.fill")
             .font(.headline)
             .foregroundStyle((t.rr ?? 0)>=1.5 ? Desk.green:Desk.yellow)
+    }
+    /// Suggested shares so that a stop-out costs 1% of the account: account × 1% ÷ (entry − stop).
+    @ViewBuilder private func positionSize(_ t:TradeBasis)->some View {
+        HStack(spacing:10) {
+            Text("계좌").font(.callout)
+            TextField("달러",value:$riskAccount,format:.number).frame(width:110).textFieldStyle(.roundedBorder)
+            if riskAccount>0,t.price>t.stop {
+                let shares=Int((riskAccount*0.01/(t.price-t.stop)).rounded(.down))
+                Text("권장 \(shares)주 · 손절 시 손실 약 $"+number(Double(shares)*(t.price-t.stop))+" (계좌의 1%)").font(.callout.bold())
+            } else {
+                Text("계좌 금액을 넣으면 손절 시 1%만 잃는 주식 수를 계산합니다").font(.callout)
+            }
+        }
     }
     /// Price the virtual trade is measured from: the real entry for a held position, otherwise the latest close.
     private func basis(_ x:DecisionItem)->TradeBasis? {
