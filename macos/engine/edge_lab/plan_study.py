@@ -47,7 +47,10 @@ BUFFER = 0.25
 NUDGE = 0.5
 LIMIT_BELOW = 0.1
 T1_MAX_ATR = 15.0
-VARIANTS = ('base', 'new')
+VARIANTS = ('base', 'new', 'final')
+SWING_ATR_PCT = 0.02  # 'final': Swing AVWAP volatility limit 2% (stage-v3.1 uses 3%)
+MAX_STOP_PCT = 0.15  # 'final': skip when the stop is more than 15% under the close
+SUPPORT_ATR = 3.0   # 'final': Discount 50 (and touch) needs a 2+ support zone this close above the stop
 
 
 def round_step(p):
@@ -99,7 +102,7 @@ def base_stop(data, sig, states):
     return None
 
 
-def new_plan(data, sig, d, states):
+def new_plan(data, sig, d, states, final=False):
     """(plan, None) or (None, reason) at the close of session d."""
     atr = data.atr(d)
     if not atr:
@@ -116,6 +119,13 @@ def new_plan(data, sig, d, states):
         return None, 'stop_above_close'
     risk = ref - stop
     zones = cluster(lv, atr)
+    if final:
+        if risk > MAX_STOP_PCT * ref:
+            return None, 'stop_too_far'
+        if sig['strategy'].startswith('Discount 50') and not any(
+                z['strength'] >= 2 and z['top'] < ref and z['bottom'] > stop and z['bottom'] >= ref - SUPPORT_ATR * atr
+                for z in zones):
+            return None, 'no_support_zone'
     above = sorted((z for z in zones if z['bottom'] > ref and z['strength'] >= 2), key=lambda z: z['bottom'])
     t1z = next((z for z in above if z['bottom'] - LIMIT_BELOW * atr - ref >= plans.RR * risk
                 and z['bottom'] <= ref + T1_MAX_ATR * atr), None)
@@ -186,7 +196,7 @@ def dip_base(data, group):
     return 'entered', (ep.entry_index, ep.entry, ep._p3)
 
 
-def dip_new(data, group, states):
+def dip_new(data, group, states, final=False):
     """The stage-v3 flow with new_plan; returns (why, (e, price, plan)) for the dip's first trade."""
     bars = data.bars
     best, seen = None, False
@@ -194,6 +204,8 @@ def dip_new(data, group, states):
         i = sig['index']
         cfg = operating.default(sig['strategy'])
         f, _ = operating.limits(cfg)
+        if final and 'atr_pct_min' in f:
+            f = dict(f, atr_pct_min=SWING_ATR_PCT)
         end = i + reaction_window(sig['strategy'], RULES)
         if end >= len(bars):
             return 'incomplete', None
@@ -205,7 +217,7 @@ def dip_new(data, group, states):
                    'filter:rsi' if not operating.rsi_ok(cfg, rsi0) else blocked(data, sig, d, f) if f else None)
             plan = None
             if why is None:
-                plan, why = new_plan(data, sig, d, states)
+                plan, why = new_plan(data, sig, d, states, final)
             if plan is not None and (best is None or (d, i) < (best[0], best[1])):
                 best = (d, i, plan, cfg)
             seen = True
@@ -245,13 +257,16 @@ def ticker_rows(data, signals):
         t = trade(bars, bench, *got) if got else None
         row['v']['base'] = ([round(t[0], 5), None if t[1] is None else round(t[1], 5), t[2], t[3],
                              round((got[2]['ref'] - got[2]['stop']) / got[2]['atr'], 2)] if t else why)
-        why, got = dip_new(data, group, states)
+        for name, final in (('new', False), ('final', True)):
+            why, got = dip_new(data, group, states, final)
+            if why == 'incomplete':
+                break
+            t = trade_new(bars, bench, *got) if got else None
+            row['v'][name] = ([round(t[0], 5), None if t[1] is None else round(t[1], 5), t[2], t[3],
+                               round((got[2]['ref'] - got[2]['stop']) / got[2]['atr'], 2), t[4],
+                               got[2]['t2'] is not None] if t else why)
         if why == 'incomplete':
             continue
-        t = trade_new(bars, bench, *got) if got else None
-        row['v']['new'] = ([round(t[0], 5), None if t[1] is None else round(t[1], 5), t[2], t[3],
-                            round((got[2]['ref'] - got[2]['stop']) / got[2]['atr'], 2), t[4],
-                            got[2]['t2'] is not None] if t else why)
         rows.append(row)
     return rows
 
