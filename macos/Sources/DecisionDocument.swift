@@ -47,14 +47,13 @@ private struct DecisionStageEvidence:Decodable {let session:String;let reason:St
 private struct DecisionTransition:Decodable {let session:String;let reason:String}
 private struct DecisionCondition:Decodable {let status:String;let reason:String}
 private struct DecisionPlan:Decodable {let status:String;let entry:Double?;let stop:Double?;let target:Double?;let max_entry:Double?;let rr:Double?;let entry_quality:String?;let note:String?;let stop_basis:[DecisionBasis];let target_basis:DecisionBasis?}
-/// Today's close above the plan's max entry: what buying now would look like.
-private struct PullbackNow {
-    let close:Double;let rr:Double?;let gap:Double
-    var gapText:String {String(format:"지정가까지 %.1f%% 더 내려와야 합니다 (현재 $%.2f)",gap*100,close)}
-    var nowText:String {
-        let r:String=rr.map{String(format:"%.2f",$0)} ?? "—"
-        return String(format:"지금 사면 ($%.2f) · 손익비 1 : ",close)+r
-    }
+/// Virtual trade measured from the latest close (or the real entry of a held position), never from a hypothetical fill.
+private struct TradeBasis {
+    let price:Double;let held:Bool;let stop:Double;let target:Double
+    var loss:Double {(stop-price)/price*100}
+    var gain:Double {(target-price)/price*100}
+    var rr:Double? {price>stop ? (target-price)/(price-stop) : nil}
+    var redShare:Double {min(1,max(0,(price-stop)/(target-stop)))}
 }
 private struct DecisionBasis:Decodable {let source:String;let price:Double;let as_of:String;let tier:String}
 private struct DecisionBar:Decodable {let date:String;let close:Double}
@@ -232,31 +231,7 @@ struct DecisionWorkspace:View {
                         VStack(alignment:.leading,spacing:18) {
                             Text("가상 매매 계획").font(.title3).bold()
                             if x.plan.status=="valid",!stale(x),x.stage.lifecycle=="Active" || x.stage.lifecycle=="Touched" {
-                                let wait=pullbackWait(x)
-                                if let w=wait {
-                                    VStack(alignment:.leading,spacing:6) {
-                                        Label("지금은 진입 불가 · $"+number(x.plan.max_entry)+" 이하로 내려오면 검토",systemImage:"hand.raised.fill")
-                                            .font(.headline).foregroundStyle(Desk.red)
-                                        Text(w.gapText)
-                                            .font(.callout)
-                                    }.padding(12).frame(maxWidth:.infinity,alignment:.leading).background(Desk.red.opacity(0.08)).cornerRadius(8)
-                                }
-                                HStack {metric(wait==nil ? "가정 진입":"눌림 대기 지정가", "$"+number(x.plan.entry))
-                                metric("손절 후보","$"+number(x.plan.stop)).help(x.plan.stop_basis.map{"손절 근거 · \($0.source) $\(number($0.price)) − ATR14 완충폭"}.joined(separator:"\n"))
-                                metric("저항 목표","$"+number(x.plan.target)).help(x.plan.target_basis.map{"목표 근거 · \($0.source) $\(number($0.price)) · \($0.as_of)"} ?? "")}
-                                if let entry=x.plan.entry,let stop=x.plan.stop,let target=x.plan.target {
-                                    HStack {Text("손실 \(number((stop-entry)/entry*100))%").foregroundStyle(Desk.red);Spacer();Text("수익 +\(number((target-entry)/entry*100))%").foregroundStyle(Desk.green)}
-                                    GeometryReader {g in HStack(spacing:0) {Rectangle().fill(Desk.red).frame(width:g.size.width*(entry-stop)/(target-stop));Rectangle().fill(Desk.green)}}.frame(height:12).cornerRadius(6)
-                                }
-                                HStack {Text("손익비 1 : "+number(x.plan.rr));Spacer();Text("최대 진입가 $"+number(x.plan.max_entry))}
-                                if let w=wait {
-                                    Text(w.nowText)
-                                        .font(.headline).foregroundStyle(Desk.red)
-                                }
-                                if let note=x.plan.note {Text("진입가 기준 · "+note).font(.callout)}
-                                Label(qualityText(x.plan),systemImage:x.plan.entry_quality=="rr_satisfied" ? "checkmark.circle.fill":"exclamationmark.triangle.fill")
-                                    .font(.headline)
-                                    .foregroundStyle(x.plan.entry_quality=="rr_satisfied" ? Desk.green:Desk.yellow)
+                                if let t=basis(x) {tradeLines(x,t)}
                                 Button {planTrade(x)} label:{Label("진입 결정 · 투자 장부에서 계획 만들기",systemImage:"square.and.pencil")}
                                     .buttonStyle(.borderedProminent).tint(Desk.green)
                                     .help("II · 투자 장부의 Trade planner를 열고 종목·진입·손절·목표·전략을 채워 둡니다. 저장은 직접 누릅니다.")
@@ -323,25 +298,30 @@ struct DecisionWorkspace:View {
     private func planTrade(_ x:DecisionItem) {
         var payload:[String:Any]=["ticker":x.ticker,"strategy":x.stage.strategy ?? x.source_strategy.name,
                                   "stage":x.stage.stage,"session":x.session,"nonce":UUID().uuidString]
-        if let v=x.plan.entry {payload["entry"]=v}
+        if let v=basis(x)?.price ?? x.plan.entry {payload["entry"]=v}
         if let v=x.plan.stop {payload["stop"]=v}
         if let v=x.plan.target {payload["target"]=v}
         guard let data=try? JSONSerialization.data(withJSONObject:payload),let json=String(data:data,encoding:.utf8) else {return}
         NotificationCenter.default.post(name:.planTrade,object:json)
     }
-    /// When the latest close is above the plan's max entry and the plan is not a held position,
-    /// the shown entry is a limit waiting for a pullback: return the close, the R:R if bought now,
-    /// and how far price must fall to reach the limit.
-    private func pullbackWait(_ x:DecisionItem)->PullbackNow? {
-        guard let c=x.chart.last?.close,let mx=x.plan.max_entry,let e=x.plan.entry,let st=x.plan.stop,let t=x.plan.target,
-              c>mx,x.plan.note != "보유 중 진입가" else {return nil}
-        let rr:Double? = c>st ? (t-c)/(c-st) : nil
-        return PullbackNow(close:c,rr:rr,gap:max(0,1-e/c))
+    @ViewBuilder private func tradeLines(_ x:DecisionItem,_ t:TradeBasis)->some View {
+        HStack {metric(t.held ? "보유 진입":"현재가 진입", "$"+number(t.price))
+        metric("손절 후보","$"+number(t.stop)).help(x.plan.stop_basis.map{"손절 근거 · \($0.source) $\(number($0.price)) − ATR14 완충폭"}.joined(separator:"\n"))
+        metric("저항 목표","$"+number(t.target)).help(x.plan.target_basis.map{"목표 근거 · \($0.source) $\(number($0.price)) · \($0.as_of)"} ?? "")}
+        HStack {Text("손실 \(number(t.loss))%").foregroundStyle(Desk.red);Spacer();Text("수익 "+(t.gain>=0 ? "+":"")+number(t.gain)+"%").foregroundStyle(Desk.green)}
+        GeometryReader {g in HStack(spacing:0) {Rectangle().fill(Desk.red).frame(width:g.size.width*t.redShare);Rectangle().fill(Desk.green)}}.frame(height:12).cornerRadius(6)
+        HStack {Text("손익비 1 : "+number(t.rr));Spacer();Text("최대 진입가 $"+number(x.plan.max_entry))}
+        Text(t.held ? "보유 진입가 기준":"현재가 기준 · 계획 지정가 $"+number(x.plan.entry)+(x.plan.note.map{" ("+$0+")"} ?? "")).font(.callout)
+        Label((t.rr ?? 0)>=1.5 ? "손익비 조건 충족":"손익비 기준(1.5) 미달",systemImage:(t.rr ?? 0)>=1.5 ? "checkmark.circle.fill":"exclamationmark.triangle.fill")
+            .font(.headline)
+            .foregroundStyle((t.rr ?? 0)>=1.5 ? Desk.green:Desk.yellow)
     }
-    private func qualityText(_ p:DecisionPlan)->String {
-        if p.entry_quality=="rr_satisfied" {return "손익비 조건 충족"}
-        if (p.note ?? "").hasPrefix("참고 계획") {return "참고 계획 · 손익비 기준(1.5) 미달"}
-        return "손익비 부족 · 추격 진입 주의"
+    /// Price the virtual trade is measured from: the real entry for a held position, otherwise the latest close.
+    private func basis(_ x:DecisionItem)->TradeBasis? {
+        guard let st=x.plan.stop,let t=x.plan.target else {return nil}
+        let held=x.plan.note=="보유 중 진입가"
+        guard let p=held ? x.plan.entry:(x.chart.last?.close ?? x.plan.entry) else {return nil}
+        return TradeBasis(price:p,held:held,stop:st,target:t)
     }
     private func stale(_ x:DecisionItem)->Bool {x.freshness_note?.contains("갱신 필요") ?? true}
     private func latestLow(_ x:DecisionItem)->DecisionSwing? {x.general_swings.last{$0.kind=="low" && !$0.intrabar_order_unknown}}
