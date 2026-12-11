@@ -388,8 +388,6 @@ struct SignalSummaryRow:Decodable,Identifiable {
     let own_win:Double?;let own_mean:Double?;let own_n:Int?
     let score:Int?;let families:[String]?;let grade:String?;let error:String?
     let priority:Int?;let holding:StageHolding?;let entry_window:EntryWindow?;let end_reason:String?
-    /// Set when today's close is above the max entry: the plan waits for a pullback limit.
-    let wait:PullbackWait?
     /// 0 진입 직전(Stage 3·4) · 1 관찰 중(1·2) · 2 보유 관리(5) · 3 대기(새 신호 대기) · 4 관찰 종료
     var group:Int {priority ?? (active != true ? (end_reason == nil ? 3:4):[3,4].contains(stage ?? 0) ? 0:(stage ?? 0)==5 ? 2:1)}
 }
@@ -447,7 +445,6 @@ struct EntryWindowCard:View {
             .overlay(RoundedRectangle(cornerRadius:12).stroke(Desk.green,lineWidth:2))
     }
 }
-struct PullbackWait:Decodable {let close:Double;let max_entry:Double;let limit:Double;let gap:Double;let now_rr:Double?}
 struct StageHolding:Decodable {let held:Int;let hold_days:Int;let unrealized:Double?;let stop:Double?}
 enum StageGroup {
     static let titles=["진입 직전 · Stage 3·4","관찰 중 · Stage 1·2","보유 관리 · Stage 5","대기 · 새 신호 기다림","관찰 종료"]
@@ -518,13 +515,12 @@ struct SignalSummaryTable:View {
             .help(companies.first(where:{$0.ticker==ticker})?.profile.sector ?? "")
     }
     func copy() {
-        let head=["종목","구분","묶음","매수 상한","매수일","최대 진입가","섹터","전략","Stage","상태","목표까지","손절까지","손익비","현재가 기준 손익비","진입 상태","성공률 S&P500","평균 S&P500","성공률 종목","평균 종목","보조지표"]
+        let head=["종목","구분","묶음","매수 상한","매수일","최대 진입가","섹터","전략","Stage","상태","목표까지","손절까지","손익비","성공률 S&P500","평균 S&P500","성공률 종목","평균 종목","보조지표"]
         let rows=events.map {e->[String] in
             let r=summary[e.id]
             return [e.ticker,e.isNew ? "NEW":e.tracked ? "추적":"",StageGroup.titles[min(r?.group ?? 4,4)],
                     r?.entry_window.map{String(format:"%.2f",$0.trigger)} ?? "",r?.entry_window?.period ?? "",r?.entry_window.map{String(format:"%.2f",$0.max_entry)} ?? "",sector(e.ticker),r?.strategy ?? "",
                     "\(r?.stage ?? 0)",r?.end_reason ?? r?.badge ?? "",pct(r?.expected,signed:true),pct(r?.risk,signed:true),r?.rr.map{String(format:"1:%.1f",$0)} ?? "",
-                    r?.wait?.now_rr.map{String(format:"1:%.2f",$0)} ?? "",r?.wait != nil ? "진입 불가 · 대기":"",
                     pct(r?.win),pct(r?.mean,signed:true),(r?.own_n ?? 0)>0 ? pct(r?.own_win):"",(r?.own_n ?? 0)>0 ? pct(r?.own_mean,signed:true):"",
                     "\(r?.score ?? 0)/5 "+(r?.families ?? []).joined(separator:",")]
         }
@@ -576,11 +572,6 @@ struct SignalSummaryTable:View {
                         Text("보유 \(h.held)/\(h.hold_days)거래일").font(.system(size:15,weight:.bold))
                         Text("평가 "+pct(h.unrealized,signed:true)+" · 손절 "+(h.stop.map{String(format:"$%.2f",$0)} ?? "—")).font(.system(size:13,weight:.semibold))
                             .foregroundStyle((h.unrealized ?? 0)>=0 ? Desk.green:Desk.red)
-                    } else if let w=r?.wait {
-                        Text("진입 불가 · 대기").font(.system(size:15,weight:.heavy)).foregroundStyle(Desk.red)
-                        Text(String(format:"≤ $%.2f · 지금 1 : %@",w.max_entry,w.now_rr.map{String(format:"%.1f",$0)} ?? "—"))
-                            .font(.system(size:13,weight:.semibold)).lineLimit(1).minimumScaleFactor(0.8)
-                            .help(String(format:"현재 $%.2f · 눌림 지정가 $%.2f까지 %.1f%% 더 내려와야 합니다",w.close,w.limit,w.gap*100))
                     } else if r?.expected != nil {
                         HStack(spacing:8) {
                             Text("▲ "+pct(r?.expected,signed:true)).foregroundStyle(Desk.green)
