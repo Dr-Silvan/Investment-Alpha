@@ -172,3 +172,27 @@ class SnapshotTests(unittest.TestCase):
             self.assertAlmostEqual(row['option']['skew'], 0.10)
             self.assertIn('eps_revisions_error', row)
             self.assertEqual(row['eps_trend']['0q']['30daysAgo'], 0.9)
+
+
+class ForwardTests(unittest.TestCase):
+    def test_s3_cluster_cooldown(self):
+        import tempfile
+        from edge_lab.midterm import forward
+
+        def row(t, o, v, title='', trade='2026-12-01', plan=''):
+            return dict(ticker=t, owner_cik=o, value=v, title=title, trade=trade, filed=trade, plan=plan)
+
+        batches = [[row('AAA', '1', 5e4), row('AAA', '2', 4e4), row('AAA', '3', 3e4),
+                    row('BBB', '4', 1e6, 'CEO'), row('BBB', '5', 1e3),
+                    row('CCC', '6', 1e6), row('CCC', '7', 1e6, plan='1'),
+                    row('ZZZ', '8', 1e6, 'CFO'), row('ZZZ', '9', 1e6)], []]
+
+        def fetch(seen):
+            return batches.pop(0), [('acc1', '2026-12-01')]
+
+        with tempfile.TemporaryDirectory() as root:
+            new = forward.run(root, '2026-12-02', fetch=fetch, members={'AAA', 'BBB', 'CCC'})
+            self.assertEqual([s['ticker'] for s in new], ['AAA', 'BBB'])
+            self.assertTrue(all(s['grade'] == 'C' for s in new))
+            again = forward.run(root, '2026-12-03', fetch=fetch, members={'AAA', 'BBB', 'CCC'})
+            self.assertEqual(again, [])  # cooldown: same clusters do not fire twice
