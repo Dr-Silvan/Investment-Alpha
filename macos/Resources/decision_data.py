@@ -52,6 +52,11 @@ try:
             doc['stage'],doc['plan']=app_document(view,doc['source_strategy']['strategy_id'],bars[-1].close)
         item['stage_v2_stats']=view.get('stats')
         item['divergences']=view.get('divergences')
+        # Last six sessions for the gauge's short-term reads (today's MACD turn, 5-day divergence).
+        from supplemental import series
+        sr=series(bars);tail=slice(-6,None)
+        item['recent']=dict(close=[b.close for b in bars][tail],
+                            **{k:sr[k][tail] for k in ('MACD','MACD_signal','RSI','Stochastic')})
     except Exception as e:
         item['stage_v2_error']=f'Stage v2 계산 실패 · {type(e).__name__}: {e}'
     from market_calendar import calendar,DELAY
