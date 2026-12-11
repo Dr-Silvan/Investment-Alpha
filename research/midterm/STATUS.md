@@ -5,9 +5,7 @@
 ## 현재 단계: V3 대응 완료 → 전진 기록 (개발 구간 A·B 후보 없음, 대기열 소진)
 
 ### 다음 할 일
-1. 사용자 방향 결정 대기(12/11 카드): 추천 = C 후보 전진 기록 + S7·S8 수집 계속(진행 중), 대안 = 새 후보 조사 / 중소형주 확대.
-2. Mac 배포(Remote Control 허용 대기): edge_lab/midterm 전체 + auto_notify.py (main 471f42f). 배포 뒤 data/midterm_daily.log 확인.
-3. 분기마다: 전진 기록(data/midterm_forward.json) 성과 계산, S7·S8 스냅샷 6개월 쌓이면 판정 시작.
+1. 사용자 결정(12/11 19:53 KST): C 후보 전진 기록·S7·S8 수집은 하지 않음("더 관찰할 이유 없음"). auto_notify 연결 제거, forward.py·snapshots.py는 연구 도구로만 남김. 다음 방향은 사용자 답 대기.
 4. 확인 구간(2015~2020)은 B 이상 후보가 생길 때까지 봉인 유지. 가격 확보율 2015 88%·2021 95%.
 
 ### P4 최종 등급 (데이터 v2-pit, `reports/P4-dev-final.md`)
