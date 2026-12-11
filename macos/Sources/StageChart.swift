@@ -448,10 +448,12 @@ struct EntryWindowCard:View {
 struct StageHolding:Decodable {let held:Int;let hold_days:Int;let unrealized:Double?;let stop:Double?}
 enum StageGroup {
     static let titles=["진입 직전 · Stage 3·4","관찰 중 · Stage 1·2","보유 관리 · Stage 5","대기 · 새 신호 기다림","관찰 종료"]
-    /// Most urgent first, then higher Stage inside a group.
+    /// Most urgent first, then higher Stage inside a group, then better R:R (from today's close; none last).
     static func before(_ a:SignalSummaryRow?,_ b:SignalSummaryRow?)->Bool? {
         let ka=(a?.group ?? 5,-(a?.stage ?? -1)),kb=(b?.group ?? 5,-(b?.stage ?? -1))
-        return ka==kb ? nil:ka<kb
+        if ka != kb {return ka<kb}
+        let ra=a?.rr ?? -.infinity,rb=b?.rr ?? -.infinity
+        return ra==rb ? nil:ra>rb
     }
 }
 struct SignalSummaryReply:Decodable {let ok:Bool;let rows:[SignalSummaryRow];let error:String?}
