@@ -161,11 +161,22 @@ def quality_facts(cik):
                 for v in vals:
                     if not v.get('start') or v.get('form') not in forms:
                         continue
-                    if not 80 <= (_d(v['end']) - _d(v['start'])).days <= 100:
+                    days = (_d(v['end']) - _d(v['start'])).days
+                    kind = 'q' if 80 <= days <= 100 else 'fy' if 350 <= days <= 380 else None
+                    if kind is None:
                         continue
-                    if v['end'] not in seen or v['filed'] < seen[v['end']][1]:
-                        seen[v['end']] = (v['val'], v['filed'], tag)
-        out += [(name, e, val, f, t) for e, (val, f, t) in sorted(seen.items())]
+                    key = (kind, v['end'])
+                    if key not in seen or v['filed'] < seen[key][1]:
+                        seen[key] = (v['val'], v['filed'], tag, v['start'])
+        quarters = {e: x for (k, e), x in seen.items() if k == 'q'}
+        # 10-K filers rarely tag Q4 on its own: Q4 = fiscal year - the three quarters inside it
+        for (k, e), (val, f, t, start) in seen.items():
+            if k != 'fy' or e in quarters:
+                continue
+            inside = [q for qe, q in quarters.items() if start < qe < e]
+            if len(inside) == 3:
+                quarters[e] = (val - sum(q[0] for q in inside), max([f] + [q[1] for q in inside]), t + ':Q4', None)
+        out += [(name, e, x[0], x[1], x[2]) for e, x in sorted(quarters.items())]
     seen = {}
     for vals in gaap.get('Assets', {}).get('units', {}).values():
         for v in vals:
