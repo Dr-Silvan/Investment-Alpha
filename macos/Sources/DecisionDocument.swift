@@ -223,7 +223,16 @@ struct DecisionWorkspace:View {
                         VStack(alignment:.leading,spacing:18) {
                             Text("가상 매매 계획").font(.title3).bold()
                             if x.plan.status=="valid",!stale(x),x.stage.lifecycle=="Active" || x.stage.lifecycle=="Touched" {
-                                HStack {metric("가정 진입", "$"+number(x.plan.entry))
+                                let wait=pullbackWait(x)
+                                if let w=wait {
+                                    VStack(alignment:.leading,spacing:6) {
+                                        Label("지금은 진입 불가 · $"+number(x.plan.max_entry)+" 이하로 내려오면 검토",systemImage:"hand.raised.fill")
+                                            .font(.headline).foregroundStyle(Desk.red)
+                                        Text(String(format:"지정가까지 %.1f%% 더 내려와야 합니다 (현재 $%@)",w.gap*100,number(w.close)))
+                                            .font(.callout)
+                                    }.padding(12).frame(maxWidth:.infinity,alignment:.leading).background(Desk.red.opacity(0.08)).cornerRadius(8)
+                                }
+                                HStack {metric(wait==nil ? "가정 진입":"눌림 대기 지정가", "$"+number(x.plan.entry))
                                 metric("손절 후보","$"+number(x.plan.stop)).help(x.plan.stop_basis.map{"손절 근거 · \($0.source) $\(number($0.price)) − ATR14 완충폭"}.joined(separator:"\n"))
                                 metric("저항 목표","$"+number(x.plan.target)).help(x.plan.target_basis.map{"목표 근거 · \($0.source) $\(number($0.price)) · \($0.as_of)"} ?? "")}
                                 if let entry=x.plan.entry,let stop=x.plan.stop,let target=x.plan.target {
@@ -231,6 +240,10 @@ struct DecisionWorkspace:View {
                                     GeometryReader {g in HStack(spacing:0) {Rectangle().fill(Desk.red).frame(width:g.size.width*(entry-stop)/(target-stop));Rectangle().fill(Desk.green)}}.frame(height:12).cornerRadius(6)
                                 }
                                 HStack {Text("손익비 1 : "+number(x.plan.rr));Spacer();Text("최대 진입가 $"+number(x.plan.max_entry))}
+                                if let w=wait {
+                                    Text("지금 사면 ($"+number(w.close)+") · 손익비 1 : "+(w.rr.map{number($0)} ?? "—"))
+                                        .font(.headline).foregroundStyle(Desk.red)
+                                }
                                 if let note=x.plan.note {Text("진입가 기준 · "+note).font(.callout)}
                                 Label(qualityText(x.plan),systemImage:x.plan.entry_quality=="rr_satisfied" ? "checkmark.circle.fill":"exclamationmark.triangle.fill")
                                     .font(.headline)
@@ -306,6 +319,15 @@ struct DecisionWorkspace:View {
         if let v=x.plan.target {payload["target"]=v}
         guard let data=try? JSONSerialization.data(withJSONObject:payload),let json=String(data:data,encoding:.utf8) else {return}
         NotificationCenter.default.post(name:.planTrade,object:json)
+    }
+    /// When the latest close is above the plan's max entry and the plan is not a held position,
+    /// the shown entry is a limit waiting for a pullback: return the close, the R:R if bought now,
+    /// and how far price must fall to reach the limit.
+    private func pullbackWait(_ x:DecisionItem)->(close:Double,rr:Double?,gap:Double)? {
+        guard let c=x.chart.last?.close,let mx=x.plan.max_entry,let e=x.plan.entry,let st=x.plan.stop,let t=x.plan.target,
+              c>mx,x.plan.note != "보유 중 진입가" else {return nil}
+        let rr:Double? = c>st ? (t-c)/(c-st) : nil
+        return (c,rr,max(0,1-e/c))
     }
     private func qualityText(_ p:DecisionPlan)->String {
         if p.entry_quality=="rr_satisfied" {return "손익비 조건 충족"}

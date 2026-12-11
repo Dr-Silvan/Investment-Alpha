@@ -53,8 +53,8 @@ def main():
                 for sid in STRATEGY_OF:
                     stage, plan = app_document(view, sid, bars[-1]['close'])
                     docs.append((stage, plan))
-                cache[key] = (view, docs)
-            view, docs = cache[key]
+                cache[key] = (view, docs, bars[-1]['close'])
+            view, docs, close = cache[key]
             stage, plan = min(docs, key=lambda d: pick(d[0]))
             name = stage['strategy']
             live = next((r for r in view.get('items', []) if r['strategy'] == name and r['outcome'] == 'holding'), None)
@@ -65,6 +65,14 @@ def main():
             if plan['status'] == 'valid' and plan['entry']:
                 expected = plan['target'] / plan['entry'] - 1
                 risk = plan['stop'] / plan['entry'] - 1
+            # Price already above the plan's max entry (and not a held position): the plan is a
+            # pullback limit, so also report the R:R if bought at today's close.
+            wait = None
+            if (plan['status'] == 'valid' and plan.get('max_entry') and plan.get('note') != '보유 중 진입가'
+                    and close > plan['max_entry']):
+                wait = dict(close=close, max_entry=plan['max_entry'], limit=plan['entry'],
+                            gap=max(0.0, 1 - plan['entry'] / close),
+                            now_rr=(plan['target'] - close) / (close - plan['stop']) if close > plan['stop'] else None)
             own = ((view.get('stats') or {}).get('stats') or {}).get(name or '', {}).get(str(stage['stage']), {}) \
                 .get(horizon(stage['stage']), {})
             rows.append(dict(id=e['id'], ticker=ticker, session=session, strategy=name, stage=stage['stage'],
@@ -72,7 +80,7 @@ def main():
                              expected=expected, risk=risk, rr=plan.get('rr'), own_win=own.get('win'), own_mean=own.get('mean'), own_n=own.get('n', 0), win=cell.get('win'), mean=cell.get('mean'), n=cell.get('n', 0),
                              score=view.get('score', 0), families=[FAMILY.get(f, f) for f in view.get('families', [])],
                              grade=view.get('grade'), priority=priority(stage), holding=holding,
-                             entry_window=stage.get('entry_window'), end_reason=stage.get('end_reason')))
+                             entry_window=stage.get('entry_window'), end_reason=stage.get('end_reason'), wait=wait))
         except Exception as err:
             rows.append(dict(id=e['id'], ticker=ticker, session=session, error=f'{type(err).__name__}: {err}'))
     print(json.dumps(dict(ok=True, rows=rows), ensure_ascii=False, allow_nan=False))
