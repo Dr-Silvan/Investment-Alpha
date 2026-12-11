@@ -23,23 +23,25 @@ STRATEGIES = ('Discount 50', 'Discount 200', 'Discount 50 터치', 'Discount 200
 CHOICES = dict(
     grade=('all', 'AB', 'A'),               # Stage 0: market/ticker grade on the signal day
     rsi=('all', '<30', '30-40', '40+'),     # Stage 1: signal-day RSI(14)
-    stop_window=(True, False),              # Stage 2: stop 0.5-2 ATR below the reference close
+    plan=('zone', 'structure'),             # Stage 2: stop at a support zone (stop_window) / at the structure (2026-12-11)
+    stop_window=(True, False),              # Stage 2: stop 0.5-2 ATR below the reference close (plan 'zone')
     rr2=(False, True),                      # Stage 2: R:R 2 or more only
     strong_target=(False, True),            # Stage 2: T1 zone with 3+ sources only
     reaction_volume=(False, True),          # Stage 3: reaction-bar volume under 1.5x the 20-day average
     volatility=(False, True),               # Stage 3: ATR at least 3% of the price
     entry=('limit1', 'open', 'limit3'),     # Stage 4
-    exit=('A', 'B', 'C'),                   # Stage 5: T1 all / hold past T1 / half and half
+    exit=('A', 'B', 'C', 'H'),              # Stage 5: T1 all / hold past T1 / half and half / half T1 + half T2, stop to entry
     stop=(True, False),                     # Stage 5: close stop on (False: T1 or 60 sessions only)
 )
-BASE = dict(grade='all', rsi='all', stop_window=True, rr2=False, strong_target=False,
+BASE = dict(grade='all', rsi='all', plan='zone', stop_window=True, rr2=False, strong_target=False,
             reaction_volume=False, volatility=False, entry='limit1', exit='A', stop=True)
 DEFAULTS = {
     'Discount 50': dict(BASE, reaction_volume=True),
-    'Discount 200': dict(BASE, reaction_volume=True),
+    # 2026-12-11 (user): structural stop + half/half exit for Discount 200 and Swing AVWAP (edge_lab.plan_study).
+    'Discount 200': dict(BASE, reaction_volume=True, plan='structure', exit='H'),
     'Discount 50 터치': dict(BASE),
     'Discount 200 터치': dict(BASE),
-    'Swing AVWAP': dict(BASE, volatility=True),
+    'Swing AVWAP': dict(BASE, volatility=True, plan='structure', exit='H'),
 }
 
 

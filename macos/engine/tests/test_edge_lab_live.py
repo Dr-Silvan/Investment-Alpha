@@ -37,7 +37,7 @@ class LiveViewTests(unittest.TestCase):
             stage, plan = app_document(self.view, sid, close)
             json.dumps([stage, plan], allow_nan=False)
             self.assertIn(stage['stage'], range(6))
-            self.assertEqual(stage['version'], 'stage-v3.1')
+            self.assertEqual(stage['version'], 'stage-v3.2')
             self.assertEqual(set(stage['current_conditions']) >= {'0', '1'}, True)
             if plan['status'] == 'valid':
                 self.assertEqual(stage['lifecycle'], 'Active')
@@ -250,3 +250,28 @@ class ReferenceChartTests(unittest.TestCase):
         self.assertEqual(chart['levels'][0]['label'], '참고 손절')
         planned = _chart({}, dict(row, reference_plan=False), True)
         self.assertEqual(planned['scenario']['kind'], 'reaction')
+
+
+class HalfExitTests(unittest.TestCase):
+    """Exit H (2026-12-11): half at T1, half at T2, stop moves to the entry after T1."""
+
+    def bars(self, rows):
+        return [dict(date=f'2026-01-{i + 1:02d}', open=o, high=h, low=l, close=c, volume=1)
+                for i, (o, h, l, c) in enumerate(rows)]
+
+    def plan(self):
+        return dict(stop=90.0, t1=110.0, t2=120.0, t1_zone=dict(bottom=110, top=111), atr=2.0)
+
+    def test_both_targets(self):
+        from edge_lab import plans
+        b = self.bars([(100, 101, 99, 100), (100, 111, 100, 110), (110, 121, 109, 120)] + [(120, 121, 119, 120)] * 3)
+        r = plans.simulate(b, 0, 100.0, self.plan(), 'H', max_hold=4)
+        self.assertEqual(r['how'], 'target/target2')
+        self.assertAlmostEqual(r['ret'], (0.5 * 110 + 0.5 * 120) * (1 - plans.COST) / (100 * (1 + plans.COST)) - 1)
+
+    def test_stop_moves_to_entry_after_t1(self):
+        from edge_lab import plans
+        b = self.bars([(100, 101, 99, 100), (100, 111, 100, 105), (104, 104, 98, 99), (98, 99, 97, 98)] + [(98, 99, 97, 98)] * 2)
+        r = plans.simulate(b, 0, 100.0, self.plan(), 'H', max_hold=4)
+        self.assertEqual(r['how'], 'target/raised_stop')
+        self.assertAlmostEqual(r['ret'], (0.5 * 110 + 0.5 * 98) * (1 - plans.COST) / (100 * (1 + plans.COST)) - 1)

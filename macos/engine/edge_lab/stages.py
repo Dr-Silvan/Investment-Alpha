@@ -21,7 +21,9 @@ RULES = dict(
     # combination applied on the app's III page for signals from that day on).
     # stage-v3.1 (2026-12-10, user decision after edge_lab.more_trades): Discount 50/200 and their touch
     # variants wait 15 sessions for the reaction bar (more trades, same or better per trade); Swing keeps 10.
-    version='stage-v3.1', plan='v3',
+    # stage-v3.2 (2026-12-11, user decision after edge_lab.plan_study): Discount 200 and Swing AVWAP use the
+    # structural stop (planning.structural_plan) and exit H by default (operating.DEFAULTS).
+    version='stage-v3.2', plan='v3',
     # stage-v2 (2026-12-09, the one development revision): exit = initial stop or 20 sessions.
     exit_mode='stop_20d', hold_days=60,
     stop_buffer_atr=0.5, required_rr=1.5,  # 2026-12-10: relaxed from 2.0 (user decision)
@@ -290,7 +292,7 @@ def run_episode_v3(data, signal, rules=RULES, live=False):
                                   else operating.default(signal['strategy']))
     ep._config = cfg
     f, window = operating.limits(cfg)
-    p2, why2 = plan_at(data, signal, i, window=window)
+    p2, why2 = plan_at(data, signal, i, window=window, mode=cfg.get('plan', 'zone'))
     ep._p2 = p2
     if p2 is not None:
         ep.stage = 2
@@ -312,7 +314,7 @@ def run_episode_v3(data, signal, rules=RULES, live=False):
                'filter:rsi' if not operating.rsi_ok(cfg, rsi0) else blocked(data, signal, d, f) if f else None)
         p3 = None
         if why is None:
-            p3, why = plan_at(data, signal, d, f, window=window)
+            p3, why = plan_at(data, signal, d, f, window=window, mode=cfg.get('plan', 'zone'))
             if p3 is not None:
                 why = operating.plan_ok(cfg, p3)
                 if why:
@@ -347,7 +349,7 @@ def run_episode_v3(data, signal, rules=RULES, live=False):
         return ep
     if live and last < window_end:
         ep.outcome = 'watching'
-        now, why = plan_at(data, signal, last, window=window)  # show today's plan while waiting
+        now, why = plan_at(data, signal, last, window=window, mode=cfg.get('plan', 'zone'))  # show today's plan while waiting
         if now is not None:
             ep.stage = 2
             _apply(ep, now)

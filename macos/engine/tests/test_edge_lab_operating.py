@@ -53,7 +53,7 @@ class TradeBookTests(unittest.TestCase):
         book = build([dict(ticker='AMZN', rows=rows, examples=examples, first=d.dates[0], last=d.dates[-1])], 'test')
         n = len(book['trades']['s'])
         self.assertGreater(n, 0)
-        self.assertEqual(len(book['combos']), 36)
+        self.assertEqual(len(book['combos']), 72)  # w1/w0/ws x 3 entries x A/B/C/H x stop on/off
         for k in COMBOS:
             self.assertEqual(len(book['results'][k]['r']), n)
             self.assertEqual(len(book['results'][k]['f']), n)
