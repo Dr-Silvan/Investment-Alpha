@@ -132,3 +132,43 @@ class LiveTests(unittest.TestCase):
             state, digest = live.run(root, '2026-12-05', [], cal, slots=2)
             self.assertEqual(state['positions'], [])
             self.assertIn('⏹', digest)
+
+
+class SnapshotTests(unittest.TestCase):
+    def test_collect_skew_and_resume(self):
+        import tempfile
+        import types
+        import pandas as pd
+        from edge_lab.midterm import snapshots
+
+        class T:
+            def __init__(self, t):
+                self.t = t
+                self.fast_info = {'last_price': 100.0}
+                self.options = ('2026-12-05', '2027-01-08', '2027-03-19')
+                self.eps_trend = pd.DataFrame({'current': [1.0], '30daysAgo': [0.9]}, index=['0q'])
+
+            @property
+            def eps_revisions(self):
+                raise RuntimeError('no data')
+
+            def option_chain(self, e):
+                assert e == '2027-01-08'  # nearest 30 days (>= 10)
+                calls = pd.DataFrame({'strike': [95, 100, 110], 'impliedVolatility': [0.30, 0.25, 0.2]})
+                puts = pd.DataFrame({'strike': [85, 94, 100], 'impliedVolatility': [0.40, 0.35, 0.3]})
+                return types.SimpleNamespace(calls=calls, puts=puts)
+
+        yf = types.SimpleNamespace(Ticker=T)
+        with tempfile.TemporaryDirectory() as root:
+            r = snapshots.collect(root, '2026-12-09', names=['AAA', 'BBB'], pause=0, yf=yf)
+            self.assertEqual(r['added'], 2)
+            r = snapshots.collect(root, '2026-12-09', names=['AAA', 'BBB', 'CCC'], pause=0, yf=yf)
+            self.assertEqual((r['added'], r['total']), (1, 3))
+            import json
+            from pathlib import Path
+            row = json.loads((Path(root) / 'data/midterm_snapshots/2026-12-09.jsonl').read_text().splitlines()[0])
+            self.assertEqual(row['option']['call_strike'], 100)
+            self.assertEqual(row['option']['put_strike'], 94)
+            self.assertAlmostEqual(row['option']['skew'], 0.10)
+            self.assertIn('eps_revisions_error', row)
+            self.assertEqual(row['eps_trend']['0q']['30daysAgo'], 0.9)

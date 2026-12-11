@@ -82,6 +82,16 @@ def work():
         _, stage_digest = track_stages(ROOT, [t for t in watchlist['tickers'] if t not in failed], session)
     except Exception as error:
         print('Stage 추적 보류:', str(error), flush=True)
+    try:
+        # Medium-term research (roadmap S7/S8): analyst-estimate and option-skew
+        # snapshots have no free history, so collect them forward each session.
+        # Detached background process; never blocks or changes primary alerts.
+        import subprocess, sys
+        subprocess.Popen([sys.executable, '-m', 'edge_lab.midterm.snapshots', '--root', str(ROOT),
+                          '--session', session], cwd=str(Path(__file__).resolve().parent),
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    except Exception as error:
+        print('중기 스냅샷 보류:', str(error), flush=True)
     if not delivery_enabled:
         if not failed:
             state.update(completed_session=session,completed_rules=rule_revision,notifications_sent=False,completed_utc=datetime.now(timezone.utc).isoformat())
