@@ -637,15 +637,14 @@ def app_document(view, strategy_id, close):
         stage['end_reason'] = '청산 완료' if row['outcome'] == 'entered' else f"Stage {failed}에서 탈락"
     plan = hold_plan
     if row and row.get('stop') is not None and row.get('t1') is not None and lifecycle == 'Active':
-        at_zone = row['outcome'] == 'watching' and not row.get('trigger') and row.get('zone_high') is not None
-        entry = (row['entry'] if row['outcome'] == 'holding' else row['max_entry'] if row.get('trigger')
-                 else min(close, row['zone_high']) if at_zone else close)
+        # Watching without a reservation: plan from today's close, never from an assumed lower limit price.
+        entry = (row['entry'] if row['outcome'] == 'holding' else row['max_entry'] if row.get('trigger') else close)
         rr = (row['t1'] - entry) / (entry - row['stop']) if entry > row['stop'] else None
         ok = entry <= row['max_entry'] and not row.get('reference_plan')
         plan = dict(status='valid', entry=entry, stop=row['stop'], target=row['t1'], max_entry=row['max_entry'], rr=rr,
                     entry_quality='rr_satisfied' if ok else 'rr_short',
                     note=('보유 중 진입가' if row['outcome'] == 'holding' else '매수 상한(다음 날 시가 또는 지정가)' if row.get('trigger')
-                          else ('참고 계획 · ' if row.get('reference_plan') else '') + '지지 구간 상단 지정가' if at_zone else '현재 종가 기준'),
+                          else ('참고 계획 · ' if row.get('reference_plan') else '') + '현재 종가 기준'),
                     stop_basis=[dict(source=_names(row.get('support_sources')) or '지지 구간',
                                      price=row['stop'], as_of=row['session'], tier=RULES['version'])],
                     target_basis=dict(source=_names(row.get('target_sources')) or '저항',
