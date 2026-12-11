@@ -228,6 +228,15 @@ def s2_exit(exits):
 
 
 # ---------------------------------------------------------------- S3
+def _col_of_cik(cik_of):
+    """cik_of: column -> CIK or list of CIKs (a stock can change CIK, e.g. a new holding company)."""
+    out = {}
+    for j, c in cik_of.items():
+        for x in (c if isinstance(c, (list, tuple)) else [c]):
+            out[int(x)] = j
+    return out
+
+
 def s3(panel, i0, i1, purchases_csv, cik_of, min_people=3, min_value=1e5, window=30, cooldown=63):
     """S3: insider cluster buying. Open-market purchases (code P, not 10b5-1),
     >= 3 distinct insiders within 30 calendar days and >= $100k in total, or
@@ -241,7 +250,7 @@ def s3(panel, i0, i1, purchases_csv, cik_of, min_people=3, min_value=1e5, window
     df['trade'] = pd.to_datetime(df['trade'], format='mixed', errors='coerce')
     df = df.dropna(subset=['filed', 'trade'])
     df = df[(df['value'] > 0) & (df['trade'] >= df['filed'] - pd.Timedelta(days=60))]
-    col_of_cik = {int(c): j for j, c in cik_of.items()}
+    col_of_cik = _col_of_cik(cik_of)
     df['j'] = df['issuer_cik'].astype(int).map(col_of_cik)
     df = df.dropna(subset=['j'])
     title = (df['title'].fillna('').str.upper())
@@ -326,7 +335,7 @@ def s3b(panel, i0, i1, purchases_csv, cik_of, window=30, cooldown=63):
     y, m = df['trade'].dt.year, df['trade'].dt.month
     routine = [all((o, yy - k, mm) in months for k in (1, 2, 3)) for o, yy, mm in zip(df['owner_cik'], y, m)]
     df = df[~np.array(routine)]
-    col_of_cik = {int(c): j for j, c in cik_of.items()}
+    col_of_cik = _col_of_cik(cik_of)
     df['j'] = df['issuer_cik'].astype(int).map(col_of_cik)
     df = df.dropna(subset=['j'])
     events, last = {}, {}
@@ -434,3 +443,41 @@ def tenk_rank(panel, tenk_csv, lookback=252):
         pool = [x for s, x in allv if i - lookback <= s <= i]
         return float(np.mean(np.array(pool) <= v))
     return fn
+
+
+def month_ends(panel, i0, i1):
+    d = panel.dates
+    return [i for i in range(i0, i1) if i + 1 >= len(d) or d[i + 1].month != d[i].month]
+
+
+def s9(panel, i0, i1, max_years=10, min_years=3, top=0.10):
+    """S9: same-calendar-month seasonality (Heston-Sadka). At each month end,
+    rank liquid members by their mean return in the coming calendar month over
+    up to `max_years` past years (>= `min_years`); top decile signals.
+    Monthly returns use month-end adjusted closes."""
+    ends_all = month_ends(panel, 0, len(panel.dates))
+    c = panel.close
+    mret = {}  # (year, month) -> return vector for that calendar month
+    for a, b in zip(ends_all, ends_all[1:]):
+        d = panel.dates[b]
+        with np.errstate(all='ignore'):
+            mret[(d.year, d.month)] = c[b] / c[a] - 1
+    events = {}
+    for i in month_ends(panel, i0, i1):
+        d = panel.dates[i]
+        nm, ny = (d.month % 12) + 1, d.year + (1 if d.month == 12 else 0)
+        past = [mret[(ny - k, nm)] for k in range(1, max_years + 1) if (ny - k, nm) in mret]
+        if len(past) < min_years:
+            continue
+        P = np.vstack(past)
+        n_ok = np.sum(~np.isnan(P), axis=0)
+        with np.errstate(all='ignore'), warnings.catch_warnings():
+            warnings.simplefilter('ignore', RuntimeWarning)
+            avg = np.nanmean(P, axis=0)
+        ok = liquid(panel, i) & (n_ok >= min_years) & ~np.isnan(avg)
+        if ok.sum() < 50:
+            continue
+        cut = np.quantile(avg[ok], 1 - top)
+        js = np.nonzero(ok & (avg >= cut))[0]
+        events[i] = [(int(j), float(avg[j])) for j in js]
+    return events

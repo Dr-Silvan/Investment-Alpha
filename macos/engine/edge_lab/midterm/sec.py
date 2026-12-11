@@ -50,6 +50,36 @@ def cik_map(cache):
     return {v['ticker'].upper().replace('.', '-'): int(v['cik_str']) for v in data.values()}
 
 
+def pit_cik(spans_csv, purchases_csv, cache, min_share=0.1):
+    """Point-in-time ticker -> [CIK]: the issuer CIKs that Form 4 filings used with
+    this trading symbol while the ticker was an index member (delisted names and
+    re-incorporated issuers included). CIKs under `min_share` of the filings are
+    dropped (stray symbol typos). Falls back to today's SEC map, else no entry."""
+    import pandas as pd
+    spans = list(csv.DictReader(open(spans_csv)))
+    ins = pd.read_csv(purchases_csv, usecols=['filed', 'ticker', 'issuer_cik'], dtype=str)
+    ins['filed'] = pd.to_datetime(ins['filed'], format='%d-%b-%Y', errors='coerce')
+    ins['ticker'] = ins['ticker'].fillna('').str.upper().str.strip().str.replace('.', '-', regex=False)
+    by_t = dict(tuple(ins.groupby('ticker')))
+    cur = cik_map(cache)
+    out = {}
+    for t in sorted({r['ticker'] for r in spans}):
+        g = by_t.get(t)
+        ciks = []
+        if g is not None:
+            m = pd.Series(False, index=g.index)
+            for r in spans:
+                if r['ticker'] == t:
+                    m |= (g['filed'] >= r['start']) & (g['filed'] < (r['end'] or '2099'))
+            c = g[m]['issuer_cik'].astype(int).value_counts(normalize=True)
+            ciks = [int(k) for k, v in c.items() if v >= min_share]
+        if not ciks and t in cur:
+            ciks = [cur[t]]
+        if ciks:
+            out[t] = ciks
+    return out
+
+
 def _filings(block):
     keys = ('form', 'filingDate', 'acceptanceDateTime', 'items', 'reportDate', 'accessionNumber',
             'primaryDocument')
@@ -215,11 +245,13 @@ def tenk_similarity(cik):
 
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument('what', choices=['earnings', 'facts', 'insiders', 'tenk'])
+    p.add_argument('what', choices=['earnings', 'facts', 'insiders', 'tenk', 'pitcik'])
     p.add_argument('--tickers', type=Path)
     p.add_argument('--out', required=True, type=Path)
     p.add_argument('--start', type=int, default=2006)
     p.add_argument('--end', type=int, default=2026)
+    p.add_argument('--spans', type=Path, help='usable_spans.csv (pitcik)')
+    p.add_argument('--cik-json', type=Path, help='pit_cik.json: fetch every (ticker, CIK) pair in it')
     a = p.parse_args(argv)
     a.out.mkdir(parents=True, exist_ok=True)
     if a.what == 'insiders':
@@ -234,12 +266,31 @@ def main(argv=None):
             w.writeheader()
             w.writerows(rows)
         return
-    ciks = cik_map(a.out)
-    tickers = [t.strip() for t in a.tickers.read_text().split() if t.strip()]
+    if a.what == 'pitcik':
+        m = pit_cik(a.spans, a.out / 'insider_purchases.csv', a.out)
+        (a.out / 'pit_cik.json').write_text(json.dumps(m))
+        print(len(m), 'tickers mapped')
+        return
     path = a.out / f'{a.what}.csv'
-    done = set()
-    if path.exists():
-        done = {r['ticker'] for r in csv.DictReader(open(path))}
+    if a.cik_json:
+        # keep only rows whose CIK the point-in-time map confirms; fetch the missing pairs
+        pit = json.loads(a.cik_json.read_text())
+        pairs = [(t, c) for t, cs in pit.items() for c in cs]
+        if path.exists():
+            rows = list(csv.reader(open(path)))
+            keep = [rows[0]] + [r for r in rows[1:] if r[1] and int(r[1]) in pit.get(r[0], ())]
+            with open(path, 'w', newline='') as f:
+                csv.writer(f).writerows(keep)
+            have = {(r[0], int(r[1])) for r in keep[1:]}
+            pairs = [p for p in pairs if p not in have]
+        todo = pairs
+    else:
+        ciks = cik_map(a.out)
+        tickers = [t.strip() for t in a.tickers.read_text().split() if t.strip()]
+        done = set()
+        if path.exists():
+            done = {r['ticker'] for r in csv.DictReader(open(path))}
+        todo = [(t, ciks.get(t)) for t in tickers if t not in done]
     new = not path.exists()
     with open(path, 'a', newline='') as f:
         w = csv.writer(f)
@@ -247,10 +298,7 @@ def main(argv=None):
             w.writerow({'earnings': ['ticker', 'cik', 'filed', 'accepted'],
                         'facts': ['ticker', 'cik', 'item', 'period_end', 'value', 'filed', 'tag'],
                         'tenk': ['ticker', 'cik', 'filed', 'accepted', 'similarity', 'words', 'prev_words']}[a.what])
-        for n, t in enumerate(tickers, 1):
-            if t in done:
-                continue
-            cik = ciks.get(t)
+        for n, (t, cik) in enumerate(todo, 1):
             if cik is None:
                 w.writerow([t] + [''] * {'earnings': 3, 'facts': 6, 'tenk': 6}[a.what])
                 continue
@@ -272,7 +320,7 @@ def main(argv=None):
                 continue
             f.flush()
             if n % 50 == 0:
-                print(n, len(tickers), flush=True)
+                print(n, len(todo), flush=True)
 
 
 if __name__ == '__main__':

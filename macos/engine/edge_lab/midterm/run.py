@@ -71,9 +71,13 @@ def candidate(name, P, w):
         import csv as _csv
         cik = {}
         col = {t: j for j, t in enumerate(P.tickers)}
-        for r in _csv.DictReader(open(DATA / 'sec' / 'earnings.csv')):
-            if r['cik'] and r['ticker'] in col:
-                cik[col[r['ticker']]] = r['cik']
+        pit = DATA / 'sec' / 'pit_cik.json'
+        if pit.exists():  # point-in-time map (data v2+): delisted names and changed CIKs included
+            cik = {col[t]: v for t, v in json.loads(pit.read_text()).items() if t in col}
+        else:
+            for r in _csv.DictReader(open(DATA / 'sec' / 'earnings.csv')):
+                if r['cik'] and r['ticker'] in col:
+                    cik[col[r['ticker']]] = r['cik']
         kw = dict(min_people=2) if name == 'S3-V1' else {}
         if base == 'S3b':
             ev = signals.s3b(P, i0, i1, DATA / 'sec' / 'insider_purchases.csv', cik)
@@ -84,6 +88,8 @@ def candidate(name, P, w):
             ev = {i: [(j, s) for j, s in v if c[i, j] < c[i - 21, j]] for i, v in ev.items()}
             ev = {i: v for i, v in ev.items() if v}
         return ev, (42 if name == 'S3-V3' else 63), None
+    if base == 'S9':
+        return signals.s9(P, i0, i1, min_years=5 if name == 'S9-V1' else 3), 21, None
     if base == 'C0':
         ev, s50 = signals.c0(P, i0, i1)
         return ev, 63, signals.c0_exit(P, s50)
