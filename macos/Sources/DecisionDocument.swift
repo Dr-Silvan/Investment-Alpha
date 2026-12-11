@@ -10,6 +10,7 @@ private struct DecisionItem:Decodable {
     let stage_v2_stats:StageV2Ticker?;let stage_v2_error:String?
     let general_swings:[DecisionSwing]
     let divergences:[DecisionDivergence]?
+    let recent:DecisionRecent?
     var source_strategy:DecisionStrategy
     let strategy_documents:[DecisionStrategyDocument]
     func selecting(_ index:Int)->DecisionItem {
@@ -54,6 +55,10 @@ private struct TradeBasis {
     var gain:Double {(target-price)/price*100}
     var rr:Double? {price>stop ? (target-price)/(price-stop) : nil}
     var redShare:Double {min(1,max(0,(price-stop)/(target-stop)))}
+}
+/// Last six sessions (oldest first) for short-term gauge reads.
+private struct DecisionRecent:Decodable {
+    let close:[Double];let MACD:[Double?];let MACD_signal:[Double?];let RSI:[Double?];let Stochastic:[Double?]
 }
 private struct DecisionBasis:Decodable {let source:String;let price:Double;let as_of:String;let tier:String}
 private struct DecisionBar:Decodable {let date:String;let close:Double}
@@ -352,6 +357,45 @@ struct DecisionWorkspace:View {
             "GAP_BELOW_BOX":"Discount 영역 아래 가격 형성","NEAR_ABOVE":"Discount 근접 조건 충족","FAR":"Discount 근접 범위 밖","NEAR":"Discount 근접 관찰 지속","BELOW_OR_TOUCH":"Discount 접촉 또는 하회"][s.reason] ?? s.reason
     }
 
+    /// MACD vs signal today, naming a cross that happened today.
+    private func macdCross(_ x:DecisionItem)->GaugeVote? {
+        guard let r=x.recent,r.MACD.count>=2,let m=r.MACD[r.MACD.count-1],let s=r.MACD_signal[r.MACD.count-1],
+              let pm=r.MACD[r.MACD.count-2],let ps=r.MACD_signal[r.MACD.count-2] else {return nil}
+        let gap=m-s,prev=pm-ps
+        let detail:String
+        if prev<=0 && gap>0 {detail="오늘 골든크로스"}
+        else if prev>=0 && gap<0 {detail="오늘 데드크로스"}
+        else {detail=(gap>=0 ? "신호선 위":"신호선 아래")+(abs(gap)<abs(prev) ? " · 간격 좁아짐":" · 간격 넓어짐")}
+        return GaugeVote(name:"MACD 교차",detail:detail,side:gap>0 ? 1:gap<0 ? -1:0)
+    }
+    /// MACD direction from today's one-day change, noting a turn against the prior three days.
+    private func macdTurn(_ x:DecisionItem)->GaugeVote? {
+        guard let r=x.recent,r.MACD.count>=5,let m=r.MACD[r.MACD.count-1],let p=r.MACD[r.MACD.count-2],let old=r.MACD[r.MACD.count-5] else {return nil}
+        let today=m-p,before=p-old
+        let detail:String
+        if today<0 && before>0 {detail="오늘 하락 전환"}
+        else if today>0 && before<0 {detail="오늘 상승 전환"}
+        else {detail=today>0 ? "오늘 상승":today<0 ? "오늘 하락":"오늘 보합"}
+        return GaugeVote(name:"MACD 방향",detail:detail,side:today>0 ? 1:today<0 ? -1:0)
+    }
+    /// Short-term divergence over the last 5 sessions: price moved ≥1% one way while RSI (≥3 points)
+    /// or Stochastic (≥5 points) moved the other way. MACD lags too much for a 5-day read.
+    private func shortDivergence(_ x:DecisionItem)->GaugeVote? {
+        guard let r=x.recent,r.close.count>=6,let first=r.close.first,let last=r.close.last,first>0 else {return nil}
+        let move=last/first-1
+        var buy:[String]=[],sell:[String]=[]
+        let checks:[(String,[Double?],Double)]=[("RSI",r.RSI,3.0),("Stochastic",r.Stochastic,5.0)]
+        for (name,values,need) in checks {
+            guard let a=values.first.flatMap({$0}),let b=values.last.flatMap({$0}) else {continue}
+            let d=b-a
+            if move <= -0.01 && d>=need {buy.append(name)}
+            if move >= 0.01 && d <= -need {sell.append(name)}
+        }
+        let price=String(format:"5일 가격 %+.1f%%",move*100)
+        if !buy.isEmpty {return GaugeVote(name:"다이버전스",detail:"강세 · "+buy.joined(separator:", ")+" 상승 · "+price,side:1)}
+        if !sell.isEmpty {return GaugeVote(name:"다이버전스",detail:"약세 · "+sell.joined(separator:", ")+" 하락 · "+price,side:-1)}
+        return GaugeVote(name:"다이버전스",detail:"최근 5일 없음",side:0)
+    }
     private func gaugeVotes(_ x:DecisionItem)->[GaugeVote] {
         var v:[GaugeVote]=[]
         func f(_ d:Double?)->String {d.map{String(format:"%.1f",$0)} ?? "—"}
@@ -367,10 +411,8 @@ struct DecisionWorkspace:View {
         if let k=now("Stochastic"),let d=now("D") {
             v.append(GaugeVote(name:"Stochastic",detail:"%K \(f(k)) / %D \(f(d))",side:k>d && k<80 ? 1:k<d && k>20 ? -1:0))
         }
-        if let m=now("MACD"),let s=now("MACD_signal") {
-            v.append(GaugeVote(name:"MACD 교차",detail:m>=s ? "신호선 위":"신호선 아래",side:m>s ? 1:m<s ? -1:0))
-        }
-        if let d=change("MACD") {v.append(GaugeVote(name:"MACD 방향",detail:trend(d),side:d>0 ? 1:d<0 ? -1:0))}
+        if let vote=macdCross(x) {v.append(vote)}
+        if let vote=macdTurn(x) {v.append(vote)}
         // Money flow: CMF when valid; when the gap policy holds CMF, use OBV instead (OBV is not distorted by gaps).
         if let c=now("CMF"),let d=change("CMF") {
             v.append(GaugeVote(name:"자금 흐름 CMF",detail:String(format:"%+.2f · ",c)+trend(d),side:c>0 && d>=0 ? 1:c<0 && d<=0 ? -1:0))
@@ -378,13 +420,7 @@ struct DecisionWorkspace:View {
             let side=o>e && slope>0 ? 1:o<e && slope<0 ? -1:0
             v.append(GaugeVote(name:"자금 흐름 OBV",detail:(o>=e ? "20일 평균 위":"20일 평균 아래")+" · 평균 "+(slope>0 ? "상승":slope<0 ? "하락":"보합"),side:side))
         }
-        if let list=x.divergences {
-            let buy=Array(Set(list.filter{$0.vote=="buy"}.map(\.indicator))).sorted()
-            let sell=Array(Set(list.filter{$0.vote=="sell"}.map(\.indicator))).sorted()
-            let detail = !buy.isEmpty && !sell.isEmpty ? "강세·약세 함께 · 판단 보류"
-                :!buy.isEmpty ? "강세 · "+buy.joined(separator:", "):!sell.isEmpty ? "약세 · "+sell.joined(separator:", "):"최근 10일 없음"
-            v.append(GaugeVote(name:"다이버전스",detail:detail,side:!buy.isEmpty && sell.isEmpty ? 1:!sell.isEmpty && buy.isEmpty ? -1:0))
-        }
+        if let vote=shortDivergence(x) {v.append(vote)}
         if let l=latestLow(x),let label=l.label {
             v.append(GaugeVote(name:"가격 구조",detail:label=="HL" ? "저점 높아짐":label=="LL" ? "저점 낮아짐":"저점 확인 중",side:label=="HL" ? 1:label=="LL" ? -1:0))
         }
@@ -395,7 +431,7 @@ struct DecisionWorkspace:View {
                 v.append(GaugeVote(name:"\(n)일 평균",detail:last>=avg ? "가격이 평균 위":"가격이 평균 아래",side:last>avg ? 1:last<avg ? -1:0))
             }
         }
-        if x.plan.status=="valid",let rr=x.plan.rr {
+        if x.plan.status=="valid",let rr=basis(x)?.rr {
             v.append(GaugeVote(name:"손익비",detail:"1 : "+String(format:"%.2f",rr),side:rr>=2 ? 1:rr<1 ? -1:0))
         }
         return v
