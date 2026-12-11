@@ -88,6 +88,8 @@ def candidate(name, P, w):
             ev = {i: [(j, s) for j, s in v if c[i, j] < c[i - 21, j]] for i, v in ev.items()}
             ev = {i: v for i, v in ev.items() if v}
         return ev, (42 if name == 'S3-V3' else 63), None
+    if base == 'S10':
+        return signals.s10(P, i0, i1, DATA / 'sec' / 'quality.csv', top=0.2 if name == 'S10-V1' else 0.1), 63, None
     if base == 'S9':
         return signals.s9(P, i0, i1, min_years=5 if name == 'S9-V1' else 3), 21, None
     if base == 'C0':

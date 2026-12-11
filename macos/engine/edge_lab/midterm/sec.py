@@ -138,6 +138,43 @@ def quarterly_facts(cik):
     return out
 
 
+QUALITY_TAGS = {
+    'gross_profit': ['GrossProfit'],
+    'cost': ['CostOfRevenue', 'CostOfGoodsAndServicesSold', 'CostOfGoodsSold', 'CostOfGoodsAndServiceExcludingDepreciationDepletionAndAmortization'],
+    'revenue': FACT_TAGS['revenue'],
+}
+
+
+def quality_facts(cik):
+    """S10 inputs: quarterly gross profit / cost of revenue / revenue (~90-day
+    periods) and total assets (instant), each with its first filing date."""
+    raw = get(f'https://data.sec.gov/api/xbrl/companyfacts/CIK{cik:010d}.json')
+    if raw is None:
+        return []
+    gaap = json.loads(raw).get('facts', {}).get('us-gaap', {})
+    forms = ('10-Q', '10-K', '10-Q/A', '10-K/A')
+    out = []
+    for name, tags in QUALITY_TAGS.items():
+        seen = {}
+        for tag in tags:
+            for vals in gaap.get(tag, {}).get('units', {}).values():
+                for v in vals:
+                    if not v.get('start') or v.get('form') not in forms:
+                        continue
+                    if not 80 <= (_d(v['end']) - _d(v['start'])).days <= 100:
+                        continue
+                    if v['end'] not in seen or v['filed'] < seen[v['end']][1]:
+                        seen[v['end']] = (v['val'], v['filed'], tag)
+        out += [(name, e, val, f, t) for e, (val, f, t) in sorted(seen.items())]
+    seen = {}
+    for vals in gaap.get('Assets', {}).get('units', {}).values():
+        for v in vals:
+            if v.get('form') in forms and (v['end'] not in seen or v['filed'] < seen[v['end']][1]):
+                seen[v['end']] = (v['val'], v['filed'], 'Assets')
+    out += [('assets', e, val, f, t) for e, (val, f, t) in sorted(seen.items())]
+    return out
+
+
 def _d(s):
     from datetime import date
     return date.fromisoformat(s)
@@ -245,7 +282,7 @@ def tenk_similarity(cik):
 
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument('what', choices=['earnings', 'facts', 'insiders', 'tenk', 'pitcik'])
+    p.add_argument('what', choices=['earnings', 'facts', 'insiders', 'tenk', 'pitcik', 'quality'])
     p.add_argument('--tickers', type=Path)
     p.add_argument('--out', required=True, type=Path)
     p.add_argument('--start', type=int, default=2006)
@@ -297,10 +334,11 @@ def main(argv=None):
         if new:
             w.writerow({'earnings': ['ticker', 'cik', 'filed', 'accepted'],
                         'facts': ['ticker', 'cik', 'item', 'period_end', 'value', 'filed', 'tag'],
+                        'quality': ['ticker', 'cik', 'item', 'period_end', 'value', 'filed', 'tag'],
                         'tenk': ['ticker', 'cik', 'filed', 'accepted', 'similarity', 'words', 'prev_words']}[a.what])
         for n, (t, cik) in enumerate(todo, 1):
             if cik is None:
-                w.writerow([t] + [''] * {'earnings': 3, 'facts': 6, 'tenk': 6}[a.what])
+                w.writerow([t] + [''] * {'earnings': 3, 'facts': 6, 'quality': 6, 'tenk': 6}[a.what])
                 continue
             try:
                 if a.what == 'earnings':
@@ -309,6 +347,10 @@ def main(argv=None):
                         w.writerow([t, cik, d, acc])
                 elif a.what == 'tenk':
                     rows = tenk_similarity(cik) or [('', '', '', '', '')]
+                    for r in rows:
+                        w.writerow([t, cik, *r])
+                elif a.what == 'quality':
+                    rows = quality_facts(cik) or [('', '', '', '', '')]
                     for r in rows:
                         w.writerow([t, cik, *r])
                 else:

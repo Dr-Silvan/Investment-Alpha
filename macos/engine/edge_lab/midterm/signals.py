@@ -481,3 +481,77 @@ def s9(panel, i0, i1, max_years=10, min_years=3, top=0.10):
         js = np.nonzero(ok & (avg >= cut))[0]
         events[i] = [(int(j), float(avg[j])) for j in js]
     return events
+
+
+def gp_assets(panel, quality_csv):
+    """ticker col -> DataFrame indexed by availability date with column gpa:
+    trailing-4-quarter gross profit (or revenue - cost) / latest total assets,
+    each input usable only from its first filing date."""
+    import pandas as pd
+    q = pd.read_csv(quality_csv).dropna(subset=['period_end', 'value', 'filed'])
+    col = {t: j for j, t in enumerate(panel.tickers)}
+    out = {}
+    for t, g in q.groupby('ticker'):
+        j = col.get(t)
+        if j is None:
+            continue
+        g = g.drop_duplicates(['item', 'period_end'])
+        piv = g.pivot(index='period_end', columns='item', values='value')
+        fil = g.pivot(index='period_end', columns='item', values='filed')
+        if 'assets' not in piv:
+            continue
+        gp = piv.get('gross_profit')
+        gpf = fil.get('gross_profit')
+        if 'revenue' in piv and 'cost' in piv:
+            alt = piv['revenue'] - piv['cost']
+            altf = fil[['revenue', 'cost']].max(axis=1)
+            gp = alt if gp is None else gp.fillna(alt)
+            gpf = altf if gpf is None else gpf.fillna(altf)
+        if gp is None:
+            continue
+        flow = pd.DataFrame({'v': gp, 'f': gpf}).dropna()
+        flow.index = pd.to_datetime(flow.index)
+        flow = flow.sort_index()
+        assets = pd.DataFrame({'v': piv['assets'], 'f': fil['assets']}).dropna()
+        assets.index = pd.to_datetime(assets.index)
+        assets = assets.sort_index()
+        rows = []
+        for k in range(3, len(flow)):
+            last4 = flow.iloc[k - 3:k + 1]
+            # four consecutive quarters (~1 year span)
+            if (last4.index[-1] - last4.index[0]).days > 300:
+                continue
+            a = assets[assets.index <= last4.index[-1]]
+            if not len(a) or a['v'].iloc[-1] <= 0:
+                continue
+            avail = max(last4['f'].max(), a['f'].iloc[-1])
+            rows.append((pd.Timestamp(avail), float(last4['v'].sum() / a['v'].iloc[-1])))
+        if rows:
+            df = pd.DataFrame(rows, columns=['avail', 'gpa']).sort_values('avail')
+            out[j] = df
+    return out
+
+
+def s10(panel, i0, i1, quality_csv, top=0.10):
+    """S10: gross profitability (Novy-Marx). Month ends; liquid non-financial
+    members ranked by the latest GP/A known that day; top `top` signal."""
+    import pandas as pd
+    gpa = gp_assets(panel, quality_csv)
+    events = {}
+    for i in month_ends(panel, i0, i1):
+        day = panel.dates[i]
+        ok = liquid(panel, i)
+        vals = np.full(len(panel.tickers), np.nan)
+        for j, df in gpa.items():
+            if not ok[j] or panel.sector[j] == 'XLF':
+                continue
+            known = df[(df['avail'] < day) & (df['avail'] >= day - pd.Timedelta(days=456))]
+            if len(known):
+                vals[j] = known['gpa'].iloc[-1]
+        m = ~np.isnan(vals)
+        if m.sum() < 50:
+            continue
+        cut = np.quantile(vals[m], 1 - top)
+        js = np.nonzero(m & (vals >= cut))[0]
+        events[i] = [(int(j), float(vals[j])) for j in js]
+    return events
