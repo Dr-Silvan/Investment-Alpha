@@ -544,16 +544,61 @@ class DatabaseTests(unittest.TestCase):
                         "ticker": "TEST", "entry": 100, "stop": 95, "target": 110,
                         "riskPct": 1, "accountValue": 50_000,
                     })
-                    request(f"/api/trades/{trade['id']}", "PATCH", {"status": "active"})
-                    closed = request(f"/api/trades/{trade['id']}", "PATCH", {
+                    with patch.object(server, "latest_market_close", return_value={"price": 101.0, "asOf": "2026-12-11"}):
+                        position = request(f"/api/trades/{trade['id']}", "PATCH", {"status": "active"})
+                        # 실행 시작 moves the plan into 보유 포지션 and removes the plan row.
+                        self.assertEqual(position["kind"], "position")
+                        self.assertEqual(position["average_price"], 100)
+                        self.assertEqual(position["current_stop"], 95)
+                        self.assertIn("목표 $110.00", position["notes"])
+                        immediate = request("/api/trades", "POST", {
+                            "ticker": "NOW", "entry": 50, "stop": 45, "target": 60, "status": "active",
+                            "riskPct": 1, "accountValue": 50_000, "quantity": 10,
+                        })
+                    self.assertEqual(immediate["kind"], "position")
+                    self.assertEqual(immediate["quantity"], 10)
+                    with server.connect() as db:
+                        self.assertIsNone(db.execute("SELECT 1 FROM trades").fetchone())
+                        actives = [row["ticker"] for row in db.execute("SELECT ticker FROM positions WHERE status='active'")]
+                    self.assertEqual(sorted(actives), ["NOW", "TEST"])
+                    closed = request(f"/api/positions/{position['id']}", "PATCH", {
                         "status": "closed", "exitPrice": 110, "closedAt": server.datetime.now().date().isoformat(),
                         "exitReview": {"ruleBased": True, "계획된 청산": ["목표가 도달"]},
                     })
                     self.assertEqual(closed["status"], "closed")
-                    self.assertEqual(closed["realized_pnl"], 1_000)
                     self.assertIn("목표가 도달", closed["exit_review_json"])
                     with server.connect() as db:
                         self.assertEqual(server.build_equity_timeline(db)[-1]["value"], 51_000)
+                finally:
+                    httpd.shutdown()
+                    httpd.server_close()
+                    thread.join(timeout=3)
+
+    def test_trade_record_can_be_deleted_with_its_pnl(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "test.db"
+            with patch.object(server, "DB_PATH", db_path), patch.object(server, "DATA", Path(tmp)):
+                server.init_db()
+                with server.connect() as db:
+                    db.execute("INSERT INTO account_snapshots(value, note, recorded_at) VALUES(?,?,?)", (50_000, "initial", "2026-01-01"))
+                    db.execute(
+                        """INSERT INTO trades(ticker, thesis, setup, status, entry, stop, target, quantity,
+                        risk_amount, risk_pct, rr, notes, created_at, realized_pnl)
+                        VALUES('AXP','', 'x', 'closed', 300, 290, 320, 10, 100, 0.2, 2, '', '2026-12-01', 200)""")
+                    trade_id = db.execute("SELECT id FROM trades").fetchone()["id"]
+                    db.execute("INSERT INTO realized_events(source_kind, source_id, amount, note, recorded_at) VALUES('trade',?,200,'p','2026-12-02')", (trade_id,))
+                    server.sync_account_value(db)
+                httpd = server.ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+                thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+                thread.start()
+                try:
+                    req = urllib.request.Request(f"http://127.0.0.1:{httpd.server_port}/api/trades/{trade_id}", method="DELETE")
+                    with urllib.request.urlopen(req, timeout=5) as response:
+                        self.assertTrue(json.load(response)["deleted"])
+                    with server.connect() as db:
+                        self.assertIsNone(db.execute("SELECT 1 FROM trades").fetchone())
+                        self.assertIsNone(db.execute("SELECT 1 FROM realized_events").fetchone())
+                        self.assertEqual(server.build_equity_timeline(db)[-1]["value"], 50_000)
                 finally:
                     httpd.shutdown()
                     httpd.server_close()

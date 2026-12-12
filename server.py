@@ -321,6 +321,12 @@ def init_db() -> None:
             )
 
 
+def trade_notes(thesis: str, stop: float, target: float, notes: str) -> str:
+    """Planner text carried into a holding's notes (positions have no target column)."""
+    parts = [str(thesis or "").strip(), f"계획 손절 ${stop:,.2f} · 목표 ${target:,.2f}", str(notes or "").strip()]
+    return "\n".join(part for part in parts if part)
+
+
 def as_dict(row: sqlite3.Row) -> dict:
     return {key: row[key] for key in row.keys()}
 
@@ -1251,6 +1257,21 @@ class Handler(SimpleHTTPRequestHandler):
             self.send_json({"deleted": True, **provider_status()})
             return
         parts = path.strip("/").split("/")
+        if len(parts) == 3 and parts[:2] == ["api", "trades"]:
+            try:
+                record_id = int(parts[2])
+            except ValueError:
+                self.send_json({"error": "Invalid record id"}, HTTPStatus.BAD_REQUEST)
+                return
+            with connect() as db:
+                cur = db.execute("DELETE FROM trades WHERE id = ?", (record_id,))
+                if cur.rowcount == 0:
+                    self.send_json({"error": "Record not found"}, HTTPStatus.NOT_FOUND)
+                    return
+                db.execute("DELETE FROM realized_events WHERE source_kind='trade' AND source_id=?", (record_id,))
+                sync_account_value(db)
+                self.send_json({"deleted": True, "id": record_id})
+            return
         if len(parts) == 3 and parts[0] == "api" and parts[1] in {"cashflows", "snapshots", "strategies", "exit-reasons"}:
             tables = {
                 "cashflows": "cashflows",
@@ -1274,6 +1295,36 @@ class Handler(SimpleHTTPRequestHandler):
                 self.send_json({"deleted": True, "id": record_id})
             return
         self.send_json({"error": "Not found"}, HTTPStatus.NOT_FOUND)
+
+    def open_position(self, db: sqlite3.Connection, ticker: str, price: float, quantity: float,
+                      stop: float | None, notes: str, evidence, opened_at: str | None = None,
+                      reason: str = "최초 포지션 등록", action_note: str = "Import position") -> dict:
+        """Insert an active holding (보유 포지션) with its opening buy action and return it."""
+        quote_row = latest_market_close(ticker)
+        current_price = float(quote_row.get("price", price))
+        opened_at = str(opened_at or datetime.now().date().isoformat())
+        if isinstance(evidence, str):
+            evidence_json = evidence or "{}"
+        else:
+            evidence_json = json.dumps(evidence or {}, ensure_ascii=False)
+        initial_r = max((price - stop) * quantity, 0) if stop else None
+        cur = db.execute(
+            """INSERT INTO positions
+            (ticker, average_price, quantity, current_price, opened_at, notes, evidence_json, created_at,
+             price_as_of, price_updated_at, current_stop, initial_r)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (
+                ticker, price, quantity, current_price, opened_at, notes, evidence_json, now_iso(),
+                quote_row.get("asOf"), now_iso() if "price" in quote_row else None,
+                stop or None, initial_r,
+            ),
+        )
+        db.execute(
+            """INSERT INTO position_actions(position_id, action_type, price, quantity, occurred_at, primary_reason, notes, created_at)
+            VALUES(?, 'buy', ?, ?, ?, ?, ?, ?)""",
+            (cur.lastrowid, price, quantity, opened_at, reason, action_note, now_iso()),
+        )
+        return as_dict(db.execute("SELECT * FROM positions WHERE id = ?", (cur.lastrowid,)).fetchone())
 
     def create_trade(self, p: dict) -> None:
         ticker = str(p["ticker"]).strip().upper()
@@ -1316,6 +1367,16 @@ class Handler(SimpleHTTPRequestHandler):
                     "INSERT INTO account_snapshots(value, note, recorded_at) VALUES(?,?,?)",
                     (account, "Trade planner initial balance", datetime.now().date().isoformat()),
                 )
+            if str(p.get("status", "planned")) == "active":
+                # '즉시 활성 포지션' means the shares are already bought: it belongs in 보유 포지션.
+                position = self.open_position(
+                    db, ticker, entry, quantity, stop,
+                    trade_notes(str(p.get("thesis", "")), stop, target, str(p.get("notes", ""))),
+                    p.get("evidence", {}), reason="Trade planner 즉시 활성", action_note="Trade planner",
+                )
+                position["kind"] = "position"
+                self.send_json(position, HTTPStatus.CREATED)
+                return
             cur = db.execute(
                 """INSERT INTO trades
                 (ticker, thesis, setup, status, entry, stop, target, quantity,
@@ -1725,7 +1786,18 @@ class Handler(SimpleHTTPRequestHandler):
                 return
             changes = {}
             if p.get("status") == "active":
-                changes["status"] = "active"
+                if trade["status"] != "planned":
+                    raise ValueError("계획 상태의 거래만 실행을 시작할 수 있습니다.")
+                # 실행 시작 = 실제 매수: move the plan into 보유 포지션 and drop the plan row.
+                position = self.open_position(
+                    db, trade["ticker"], float(trade["entry"]), float(trade["quantity"]), float(trade["stop"]),
+                    trade_notes(trade["thesis"], float(trade["stop"]), float(trade["target"]), trade["notes"]),
+                    trade["evidence_json"], reason="Trade planner 실행 시작", action_note="Trade planner",
+                )
+                db.execute("DELETE FROM trades WHERE id = ?", (trade_id,))
+                position["kind"] = "position"
+                self.send_json(position)
+                return
             if p.get("status") == "closed":
                 exit_price = float(p["exitPrice"])
                 if exit_price <= 0:
