@@ -15,6 +15,7 @@ import threading
 import time
 import webbrowser
 from contextlib import contextmanager
+from decimal import Decimal, ROUND_CEILING, ROUND_FLOOR, ROUND_HALF_UP
 from datetime import date, datetime, time as datetime_time, timedelta, timezone
 from zoneinfo import ZoneInfo
 from http import HTTPStatus
@@ -280,6 +281,17 @@ def init_db() -> None:
         }.items():
             if name not in position_columns:
                 db.execute(f"ALTER TABLE positions ADD COLUMN {name} {definition}")
+        trade_columns = {row["name"] for row in db.execute("PRAGMA table_info(trades)")}
+        position_columns = {row["name"] for row in db.execute("PRAGMA table_info(positions)")}
+        for name, definition in COST_COLUMNS.items():
+            if name not in position_columns:
+                db.execute(f"ALTER TABLE positions ADD COLUMN {name} {definition}")
+            if name not in trade_columns:
+                db.execute(f"ALTER TABLE trades ADD COLUMN {name} {definition}")
+        action_columns = {row["name"] for row in db.execute("PRAGMA table_info(position_actions)")}
+        for name, definition in {"commission": "REAL", "transaction_tax": "REAL", "cost_mode": "TEXT"}.items():
+            if name not in action_columns:
+                db.execute(f"ALTER TABLE position_actions ADD COLUMN {name} {definition}")
         defaults = {
             "account_value": "50000",
             "goal_value": "1000000",
@@ -287,6 +299,7 @@ def init_db() -> None:
             "max_trade_risk_pct": "1.0",
             "max_portfolio_heat_pct": "5.0",
             "max_position_pct": "50.0",
+            **COST_SETTING_DEFAULTS,
         }
         db.executemany(
             "INSERT OR IGNORE INTO settings(key, value) VALUES(?, ?)", defaults.items()
@@ -319,6 +332,237 @@ def init_db() -> None:
                 "INSERT OR IGNORE INTO exit_reason_catalog(group_name,label,created_at) VALUES(?,?,?)",
                 [(group, label, now_iso()) for label in labels],
             )
+        migrate_transaction_costs(db)
+
+
+# ---------------------------------------------------------------------------
+# Transaction cost layer (거래 비용 계산 계층)
+# Empirical model reverse-engineered from the user's broker statements (USD):
+#   Commission      = floor(SellValue × 0.07%, cent)
+#   Transaction tax = ceil(SellValue × 0.00205%, cent)
+# Only the sell side is charged; no separate buy commission is added (it is not
+# confirmed, and adding one would double-count). Rates live in settings, and every
+# closed record keeps a snapshot of the rates/rounding used so later setting
+# changes never rewrite history.
+# ---------------------------------------------------------------------------
+COST_MODEL_VERSION = "empirical-v1"
+COST_SETTING_DEFAULTS = {
+    "commission_rate_pct": "0.07",
+    "commission_rounding": "FLOOR",
+    "transaction_tax_rate_pct": "0.00205",
+    "transaction_tax_rounding": "CEILING",
+}
+ROUNDINGS = {"FLOOR": ROUND_FLOOR, "CEILING": ROUND_CEILING, "HALF_UP": ROUND_HALF_UP}
+CENT = Decimal("0.01")
+COST_COLUMNS = {
+    "estimated_commission": "REAL", "estimated_transaction_tax": "REAL",
+    "actual_commission": "REAL", "actual_transaction_tax": "REAL",
+    "commission_mode": "TEXT", "transaction_tax_mode": "TEXT",
+    "applied_commission_rate": "REAL", "applied_transaction_tax_rate": "REAL",
+    "applied_commission_rounding": "TEXT", "applied_transaction_tax_rounding": "TEXT",
+    "buy_value": "REAL", "sell_value": "REAL", "total_cost": "REAL",
+    "gross_profit": "REAL", "net_profit": "REAL", "gross_return": "REAL", "net_return": "REAL",
+    "cost_model_version": "TEXT",
+}
+
+
+def dec(value) -> Decimal:
+    """Decimal from a float/str without binary noise (str(float) is the shortest repr)."""
+    return Decimal(str(value))
+
+
+def money_round(value: Decimal, mode: str = "HALF_UP") -> Decimal:
+    return value.quantize(CENT, rounding=ROUNDINGS.get(mode, ROUND_HALF_UP))
+
+
+def cost_settings(db: sqlite3.Connection) -> dict:
+    values = {r["key"]: r["value"] for r in db.execute("SELECT key, value FROM settings WHERE key IN (?,?,?,?)", tuple(COST_SETTING_DEFAULTS))}
+    cfg = {key: values.get(key, default) for key, default in COST_SETTING_DEFAULTS.items()}
+    return {
+        "commissionRatePct": dec(cfg["commission_rate_pct"]),
+        "commissionRounding": cfg["commission_rounding"] if cfg["commission_rounding"] in ROUNDINGS else "FLOOR",
+        "transactionTaxRatePct": dec(cfg["transaction_tax_rate_pct"]),
+        "transactionTaxRounding": cfg["transaction_tax_rounding"] if cfg["transaction_tax_rounding"] in ROUNDINGS else "CEILING",
+    }
+
+
+def sell_costs(quantity, price, cfg: dict) -> dict:
+    """Estimated commission and transaction tax for selling `quantity` at `price` (Decimal, cents)."""
+    sell_value = dec(quantity) * dec(price)
+    if sell_value <= 0:
+        return {"sellValue": Decimal(0), "commission": Decimal("0.00"), "transactionTax": Decimal("0.00")}
+    commission = money_round(sell_value * cfg["commissionRatePct"] / 100, cfg["commissionRounding"])
+    tax = money_round(sell_value * cfg["transactionTaxRatePct"] / 100, cfg["transactionTaxRounding"])
+    return {"sellValue": sell_value, "commission": commission, "transactionTax": tax}
+
+
+def manual_cost(value) -> Decimal | None:
+    """None/'' = not entered (AUTO). A number, including 0, is a confirmed manual value."""
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return None
+    amount = dec(value)
+    if amount < 0:
+        raise ValueError("수수료와 세금은 0 이상이어야 합니다.")
+    return money_round(amount)
+
+
+def close_costs(quantity, price, cfg: dict, commission=None, transaction_tax=None) -> dict:
+    """Cost snapshot for a closing sell. Manual values win over the estimate."""
+    estimate = sell_costs(quantity, price, cfg)
+    actual_commission, actual_tax = manual_cost(commission), manual_cost(transaction_tax)
+    applied_commission = estimate["commission"] if actual_commission is None else actual_commission
+    applied_tax = estimate["transactionTax"] if actual_tax is None else actual_tax
+    return {
+        "sell_value": estimate["sellValue"],
+        "estimated_commission": estimate["commission"], "estimated_transaction_tax": estimate["transactionTax"],
+        "actual_commission": actual_commission, "actual_transaction_tax": actual_tax,
+        "commission_mode": "manual" if actual_commission is not None else "auto",
+        "transaction_tax_mode": "manual" if actual_tax is not None else "auto",
+        "applied_commission_rate": cfg["commissionRatePct"], "applied_transaction_tax_rate": cfg["transactionTaxRatePct"],
+        "applied_commission_rounding": cfg["commissionRounding"], "applied_transaction_tax_rounding": cfg["transactionTaxRounding"],
+        "commission": applied_commission, "transaction_tax": applied_tax,
+        "total_cost": applied_commission + applied_tax,
+    }
+
+
+def result_columns(costs: dict, buy_value: Decimal, gross_profit: Decimal, earlier_cost: Decimal = Decimal(0)) -> dict:
+    """Columns stored on a closed record. `gross_profit`/`buy_value` cover the whole position
+    (earlier partial sells included); `earlier_cost` is what those partial sells already paid."""
+    total_cost = costs["total_cost"] + earlier_cost
+    net_profit = gross_profit - total_cost
+    stored = {key: costs[key] for key in COST_COLUMNS if key in costs}
+    stored.update({
+        "buy_value": buy_value, "total_cost": total_cost,
+        "gross_profit": money_round(gross_profit), "net_profit": money_round(net_profit),
+        "gross_return": (gross_profit / buy_value * 100) if buy_value else Decimal(0),
+        "net_return": (net_profit / buy_value * 100) if buy_value else Decimal(0),
+        "cost_model_version": COST_MODEL_VERSION,
+    })
+    return {key: (float(value) if isinstance(value, Decimal) else value) for key, value in stored.items()}
+
+
+def break_even_price(quantity, average_price, cfg: dict) -> float | None:
+    """Lowest cent price whose sale nets >= 0 after commission and tax."""
+    q, avg = dec(quantity), dec(average_price)
+    if q <= 0 or avg <= 0:
+        return None
+    rate = (cfg["commissionRatePct"] + cfg["transactionTaxRatePct"]) / 100
+    price = money_round(avg / (1 - rate), "FLOOR") - Decimal("0.05")
+    for _ in range(2000):
+        costs = sell_costs(q, price, cfg)
+        if q * (price - avg) - costs["commission"] - costs["transactionTax"] >= 0:
+            return float(price)
+        price += CENT
+    return None
+
+
+def holding_estimate(position: dict, cfg: dict) -> dict:
+    """Estimated net figures for an open holding, valued at its current price."""
+    q, avg, price = dec(position["quantity"]), dec(position["average_price"]), dec(position["current_price"])
+    costs = sell_costs(q, price, cfg)
+    gross = q * (price - avg)
+    cost = costs["commission"] + costs["transactionTax"]
+    buy_value = q * avg
+    return {
+        "est_commission": float(costs["commission"]), "est_transaction_tax": float(costs["transactionTax"]),
+        "est_gross_unrealized": float(money_round(gross)), "est_net_unrealized": float(money_round(gross - cost)),
+        "est_net_return": float((gross - cost) / buy_value * 100) if buy_value else 0.0,
+        "break_even_price": break_even_price(q, avg, cfg),
+    }
+
+
+def net_reward_risk(quantity, entry, stop, target, cfg: dict) -> dict:
+    q = dec(quantity)
+    target_costs, stop_costs = sell_costs(q, target, cfg), sell_costs(q, stop, cfg)
+    gross_reward, gross_risk = q * (dec(target) - dec(entry)), q * (dec(entry) - dec(stop))
+    net_reward = gross_reward - target_costs["commission"] - target_costs["transactionTax"]
+    net_risk = gross_risk + stop_costs["commission"] + stop_costs["transactionTax"]
+    return {
+        "grossRR": float(gross_reward / gross_risk) if gross_risk > 0 else None,
+        "netRR": float(net_reward / net_risk) if net_risk > 0 else None,
+        "costAtTarget": float(target_costs["commission"] + target_costs["transactionTax"]),
+        "costAtStop": float(stop_costs["commission"] + stop_costs["transactionTax"]),
+    }
+
+
+def sell_action_parts(action) -> tuple[Decimal, Decimal, Decimal]:
+    """(gross profit, cost, buy value) of a recorded partial sell. realized_pnl is stored net of fee."""
+    price, qty, fee = dec(action["price"] or 0), dec(action["quantity"] or 0), dec(action["fee"] or 0)
+    gross = dec(action["realized_pnl"] or 0) + fee
+    return gross, fee, price * qty - gross
+
+
+def migrate_transaction_costs(db: sqlite3.Connection) -> None:
+    """One-time: apply the cost model to records closed before it existed (marked estimated/auto)."""
+    done = db.execute("SELECT value FROM settings WHERE key='cost_migration_version'").fetchone()
+    if done and done["value"] == COST_MODEL_VERSION:
+        return
+    trade_columns = {row["name"] for row in db.execute("PRAGMA table_info(trades)")}
+    trades_ready = {"status", "quantity", "entry", "stop", "exit_price", "ticker", "closed_at"} <= trade_columns
+    trade_filter = "status='closed' AND cost_model_version IS NULL" if trades_ready else "0"
+    pending = db.execute(
+        f"""SELECT (SELECT COUNT(*) FROM positions WHERE status='closed' AND cost_model_version IS NULL)
+        + (SELECT COUNT(*) FROM trades WHERE {trade_filter})
+        + (SELECT COUNT(*) FROM position_actions WHERE action_type='sell' AND cost_mode IS NULL) AS n"""
+    ).fetchone()["n"]
+    if pending and DB_PATH.exists():
+        backup = DB_PATH.with_name(DB_PATH.stem + f".before-{COST_MODEL_VERSION}.db")
+        if not backup.exists():
+            target = sqlite3.connect(backup)
+            try:
+                db.commit()
+                db.backup(target)
+            finally:
+                target.close()
+    cfg = cost_settings(db)
+    # Partial sells: a typed fee (>0) is kept as the real cost; an empty/0 fee gets the estimate.
+    for action in db.execute("SELECT * FROM position_actions WHERE action_type='sell' AND cost_mode IS NULL").fetchall():
+        if float(action["fee"] or 0) > 0:
+            db.execute("UPDATE position_actions SET cost_mode='manual' WHERE id=?", (action["id"],))
+            continue
+        est = sell_costs(action["quantity"] or 0, action["price"] or 0, cfg)
+        cost = est["commission"] + est["transactionTax"]
+        db.execute(
+            "UPDATE position_actions SET fee=?, commission=?, transaction_tax=?, cost_mode='auto', realized_pnl=? WHERE id=?",
+            (float(cost), float(est["commission"]), float(est["transactionTax"]),
+             float(dec(action["realized_pnl"] or 0) - cost), action["id"]),
+        )
+        db.execute("UPDATE positions SET realized_pnl=realized_pnl-? WHERE id=?", (float(cost), action["position_id"]))
+    for row in db.execute("SELECT * FROM positions WHERE status='closed' AND cost_model_version IS NULL").fetchall():
+        sells = db.execute("SELECT * FROM position_actions WHERE position_id=? AND action_type='sell'", (row["id"],)).fetchall()
+        earlier = [sell_action_parts(action) for action in sells]
+        q, avg, exit_price = dec(row["quantity"]), dec(row["average_price"]), dec(row["exit_price"])
+        costs = close_costs(q, exit_price, cfg)
+        gross = q * (exit_price - avg) + sum((part[0] for part in earlier), Decimal(0))
+        buy_value = q * avg + sum((part[2] for part in earlier), Decimal(0))
+        columns = result_columns(costs, buy_value, gross, sum((part[1] for part in earlier), Decimal(0)))
+        columns["result_pct"] = round(columns["net_return"], 4)
+        db.execute(f"UPDATE positions SET {', '.join(f'{k}=?' for k in columns)} WHERE id=?", (*columns.values(), row["id"]))
+        upsert_realized(db, "position", row["id"], columns["net_profit"], f"{row['ticker']} imported position P&L", row["closed_at"])
+    for row in db.execute(f"SELECT * FROM trades WHERE {trade_filter}").fetchall():
+        q, entry, exit_price = dec(row["quantity"]), dec(row["entry"]), dec(row["exit_price"])
+        costs = close_costs(q, exit_price, cfg)
+        columns = result_columns(costs, q * entry, q * (exit_price - entry))
+        columns["realized_pnl"] = columns["net_profit"]
+        risk = (entry - dec(row["stop"])) * q
+        if risk > 0:
+            columns["result_r"] = float(dec(columns["net_profit"]) / risk)
+        db.execute(f"UPDATE trades SET {', '.join(f'{k}=?' for k in columns)} WHERE id=?", (*columns.values(), row["id"]))
+        upsert_realized(db, "trade", row["id"], columns["net_profit"], f"{row['ticker']} trade P&L", row["closed_at"])
+    db.execute(
+        "INSERT INTO settings(key,value) VALUES('cost_migration_version',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+        (COST_MODEL_VERSION,),
+    )
+    sync_account_value(db)
+
+
+def upsert_realized(db: sqlite3.Connection, kind: str, source_id: int, amount: float, note: str, recorded_at) -> None:
+    db.execute(
+        """INSERT INTO realized_events(source_kind, source_id, amount, note, recorded_at)
+        VALUES(?, ?, ?, ?, ?)
+        ON CONFLICT(source_kind, source_id) DO UPDATE SET amount=excluded.amount, note=excluded.note, recorded_at=excluded.recorded_at""",
+        (kind, source_id, amount, note, str(recorded_at or datetime.now().date().isoformat())),
+    )
 
 
 def trade_notes(thesis: str, stop: float, target: float, notes: str) -> str:
@@ -341,6 +585,11 @@ def get_settings(db: sqlite3.Connection) -> dict:
         "maxPortfolioHeatPct": float(values.get("max_portfolio_heat_pct", 5.0)),
         "maxPositionPct": float(values.get("max_position_pct", 50.0)),
         "programStartDate": values.get("program_start_date", datetime.now().date().isoformat()),
+        "commissionRatePct": float(values.get("commission_rate_pct", COST_SETTING_DEFAULTS["commission_rate_pct"])),
+        "commissionRounding": values.get("commission_rounding", COST_SETTING_DEFAULTS["commission_rounding"]),
+        "transactionTaxRatePct": float(values.get("transaction_tax_rate_pct", COST_SETTING_DEFAULTS["transaction_tax_rate_pct"])),
+        "transactionTaxRounding": values.get("transaction_tax_rounding", COST_SETTING_DEFAULTS["transaction_tax_rounding"]),
+        "costModelVersion": COST_MODEL_VERSION,
     }
 
 
@@ -356,6 +605,9 @@ def dashboard(db: sqlite3.Connection) -> dict:
     )
     all_positions = [as_dict(r) for r in db.execute("SELECT * FROM positions ORDER BY id DESC")]
     positions = [p for p in all_positions if p.get("status", "active") == "active"]
+    costs_cfg = cost_settings(db)
+    for position in positions:
+        position.update(holding_estimate(position, costs_cfg))
     closed_positions = [p for p in all_positions if p.get("status") == "closed"]
     snapshots = [as_dict(r) for r in db.execute("SELECT * FROM account_snapshots ORDER BY recorded_at")]
     cashflows = [as_dict(r) for r in db.execute("SELECT * FROM cashflows ORDER BY recorded_at, id")]
@@ -449,6 +701,8 @@ def dashboard(db: sqlite3.Connection) -> dict:
             "positionCost": round(position_cost, 2),
             "positionValue": round(position_value, 2),
             "unrealizedPnl": round(position_value - position_cost, 2),
+            "estimatedNetUnrealizedPnl": round(sum(p["est_net_unrealized"] for p in positions), 2),
+            "estimatedExitCost": round(sum(p["est_commission"] + p["est_transaction_tax"] for p in positions), 2),
             "investedAssets": round(invested_assets, 2),
             "availableAssets": round(max(performance["currentAssets"] - invested_assets, 0), 2),
             "investedPct": round(invested_assets / performance["currentAssets"] * 100, 2) if performance["currentAssets"] else 0,
@@ -1151,6 +1405,9 @@ class Handler(SimpleHTTPRequestHandler):
             if path == "/api/settings":
                 self.update_settings(payload)
                 return
+            if path == "/api/costs/preview":
+                self.cost_preview(payload)
+                return
             if path == "/api/positions":
                 self.create_position(payload)
                 return
@@ -1409,7 +1666,9 @@ class Handler(SimpleHTTPRequestHandler):
             stop_after = float(p["stopAfter"]) if p.get("stopAfter") not in (None, "") else row["current_stop"]
             price = float(p["price"]) if p.get("price") not in (None, "") else None
             quantity = float(p.get("quantity") or 0)
-            fee = float(p.get("fee") or 0)
+            fee_input = manual_cost(p.get("fee"))
+            fee = float(fee_input or 0)
+            cost_parts = {"commission": None, "transaction_tax": None, "cost_mode": "manual" if fee_input is not None else None}
             changes = {}
             realized = 0.0
             if action_type == "buy":
@@ -1434,7 +1693,12 @@ class Handler(SimpleHTTPRequestHandler):
             elif action_type == "sell":
                 if not price or min(price, quantity) <= 0 or quantity >= old_qty:
                     raise ValueError("일부 매도 수량은 0보다 크고 현재 수량보다 작아야 합니다. 전량은 전체 종료를 사용하세요.")
-                realized = (price - old_avg) * quantity - fee
+                if fee_input is None:
+                    # Fee left empty = AUTO: estimated commission + transaction tax on this sell.
+                    est = sell_costs(quantity, price, cost_settings(db))
+                    fee = float(est["commission"] + est["transactionTax"])
+                    cost_parts = {"commission": float(est["commission"]), "transaction_tax": float(est["transactionTax"]), "cost_mode": "auto"}
+                realized = float(dec(quantity) * (dec(price) - dec(old_avg)) - dec(fee))
                 changes.update({"quantity": old_qty - quantity, "current_price": price,
                                 "realized_pnl": float(row["realized_pnl"] or 0) + realized})
             else:
@@ -1456,11 +1720,12 @@ class Handler(SimpleHTTPRequestHandler):
             db.execute(f"UPDATE positions SET {sql} WHERE id=?", (*changes.values(), position_id))
             cur = db.execute(
                 """INSERT INTO position_actions(position_id, action_type, price, quantity, fee, occurred_at, primary_reason,
-                supporting_json, warning_json, stop_after, realized_pnl, notes, created_at)
-                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                supporting_json, warning_json, stop_after, realized_pnl, notes, created_at, commission, transaction_tax, cost_mode)
+                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (position_id, action_type, price, quantity, fee, occurred_at, reason,
                  json.dumps(p.get("supporting", []), ensure_ascii=False), json.dumps(p.get("warnings", []), ensure_ascii=False),
-                 stop_after, realized, str(p.get("notes", "")), now_iso()),
+                 stop_after, realized, str(p.get("notes", "")), now_iso(),
+                 cost_parts["commission"], cost_parts["transaction_tax"], cost_parts["cost_mode"] if action_type == "sell" else None),
             )
             action = db.execute("SELECT * FROM position_actions WHERE id=?", (cur.lastrowid,)).fetchone()
             self.send_json({"action": as_dict(action), "position": as_dict(db.execute("SELECT * FROM positions WHERE id=?", (position_id,)).fetchone())}, HTTPStatus.CREATED)
@@ -1654,11 +1919,21 @@ class Handler(SimpleHTTPRequestHandler):
                     "SELECT price, quantity, fee FROM position_actions WHERE position_id=? AND action_type='sell'",
                     (position_id,),
                 ).fetchall()
-                partial_realized = (
-                    sum((float(action["price"]) - average_price) * float(action["quantity"]) - float(action["fee"] or 0)
-                        for action in sell_actions)
-                    if sell_actions else float(row["realized_pnl"] or 0)
-                )
+                if sell_actions:
+                    earlier = []
+                    for action in sell_actions:
+                        gross_i = (dec(action["price"]) - dec(average_price)) * dec(action["quantity"])
+                        earlier.append((gross_i, dec(action["fee"] or 0), dec(action["price"]) * dec(action["quantity"]) - gross_i))
+                else:
+                    earlier = [(dec(row["realized_pnl"] or 0), Decimal(0), Decimal(0))] if row["realized_pnl"] else []
+                partial_realized = float(sum((gross_i - fee_i for gross_i, fee_i, _ in earlier), Decimal(0)))
+                commission = p["commission"] if "commission" in p else row["actual_commission"]
+                transaction_tax = p["transactionTax"] if "transactionTax" in p else row["actual_transaction_tax"]
+                costs = close_costs(quantity, exit_price, cost_settings(db), commission, transaction_tax)
+                gross = dec(quantity) * (dec(exit_price) - dec(average_price)) + sum((e[0] for e in earlier), Decimal(0))
+                buy_value = dec(quantity) * dec(average_price) + sum((e[2] for e in earlier), Decimal(0))
+                columns = result_columns(costs, buy_value, gross, sum((e[1] for e in earlier), Decimal(0)))
+                result_pct = round(columns["net_return"], 4)
                 db.execute(
                     """UPDATE positions SET ticker=?, quantity=?, average_price=?, exit_price=?, current_price=?,
                     closed_at=?, result_pct=?, evidence_json=?, exit_review_json=?, realized_pnl=? WHERE id=?""",
@@ -1666,7 +1941,8 @@ class Handler(SimpleHTTPRequestHandler):
                      json.dumps(evidence, ensure_ascii=False), json.dumps(exit_review, ensure_ascii=False),
                      partial_realized, position_id),
                 )
-                pnl = partial_realized + (exit_price - average_price) * quantity
+                db.execute(f"UPDATE positions SET {', '.join(f'{k}=?' for k in columns)} WHERE id=?", (*columns.values(), position_id))
+                pnl = columns["net_profit"]
                 db.execute(
                     """INSERT INTO realized_events(source_kind, source_id, amount, note, recorded_at)
                     VALUES('position', ?, ?, ?, ?)
@@ -1685,6 +1961,7 @@ class Handler(SimpleHTTPRequestHandler):
                     exit_review_json='{}', post_exit_json='{}', post_exit_updated_at=NULL WHERE id=?""",
                     (position_id,),
                 )
+                db.execute(f"UPDATE positions SET {', '.join(f'{k}=NULL' for k in COST_COLUMNS)} WHERE id=?", (position_id,))
                 partial_realized = float(row["realized_pnl"] or 0)
                 if partial_realized:
                     db.execute(
@@ -1734,12 +2011,23 @@ class Handler(SimpleHTTPRequestHandler):
                 exit_price = float(p["exitPrice"])
                 if exit_price <= 0:
                     raise ValueError("청산가는 0보다 커야 합니다.")
+                quantity_now = float(changes.get("quantity", row["quantity"]))
+                average_now = float(changes.get("average_price", row["average_price"]))
+                sells = db.execute("SELECT * FROM position_actions WHERE position_id=? AND action_type='sell'", (position_id,)).fetchall()
+                earlier = [sell_action_parts(action) for action in sells]
+                if not sells and row["realized_pnl"]:
+                    earlier = [(dec(row["realized_pnl"]), Decimal(0), Decimal(0))]
+                costs = close_costs(quantity_now, exit_price, cost_settings(db), p.get("commission"), p.get("transactionTax"))
+                gross = dec(quantity_now) * (dec(exit_price) - dec(average_now)) + sum((e[0] for e in earlier), Decimal(0))
+                buy_value = dec(quantity_now) * dec(average_now) + sum((e[2] for e in earlier), Decimal(0))
+                cost_columns = result_columns(costs, buy_value, gross, sum((e[1] for e in earlier), Decimal(0)))
                 changes.update({
                     "status": "closed", "exit_price": exit_price,
                     "closed_at": str(p.get("closedAt") or datetime.now().date().isoformat()),
-                    "result_pct": round((exit_price / float(row["average_price"]) - 1) * 100, 4),
+                    "result_pct": round(cost_columns["net_return"], 4),
                     "current_price": exit_price,
                     "exit_review_json": json.dumps(p.get("exitReview", {}), ensure_ascii=False),
+                    **cost_columns,
                 })
             if "evidence" in p:
                 if not isinstance(p["evidence"], dict):
@@ -1767,7 +2055,7 @@ class Handler(SimpleHTTPRequestHandler):
                     ),
                 )
             if changes.get("status") == "closed":
-                pnl = float(row["realized_pnl"] or 0) + (float(changes["exit_price"]) - float(row["average_price"])) * float(row["quantity"])
+                pnl = changes["net_profit"]
                 db.execute(
                     """INSERT INTO realized_events(source_kind, source_id, amount, note, recorded_at)
                     VALUES('position', ?, ?, ?, ?)
@@ -1803,9 +2091,13 @@ class Handler(SimpleHTTPRequestHandler):
                 if exit_price <= 0:
                     raise ValueError("종료가는 0보다 커야 합니다.")
                 closed_at = str(p.get("closedAt") or datetime.now().date().isoformat())
-                pnl = (exit_price - float(trade["entry"])) * int(trade["quantity"])
-                result_r = (exit_price - float(trade["entry"])) / (float(trade["entry"]) - float(trade["stop"]))
-                changes.update({"status": "closed", "exit_price": exit_price, "closed_at": closed_at, "result_r": result_r, "realized_pnl": pnl, "exit_review_json": json.dumps(p.get("exitReview", {}), ensure_ascii=False)})
+                q, entry = dec(trade["quantity"]), dec(trade["entry"])
+                costs = close_costs(q, exit_price, cost_settings(db), p.get("commission"), p.get("transactionTax"))
+                cost_columns = result_columns(costs, q * entry, q * (dec(exit_price) - entry))
+                pnl = cost_columns["net_profit"]
+                risk = (entry - dec(trade["stop"])) * q
+                result_r = float(dec(pnl) / risk) if risk > 0 else 0.0
+                changes.update({"status": "closed", "exit_price": exit_price, "closed_at": closed_at, "result_r": result_r, "realized_pnl": pnl, "exit_review_json": json.dumps(p.get("exitReview", {}), ensure_ascii=False), **cost_columns})
                 db.execute(
                     """INSERT INTO realized_events(source_kind, source_id, amount, note, recorded_at)
                     VALUES('trade', ?, ?, ?, ?)
@@ -1875,6 +2167,61 @@ class Handler(SimpleHTTPRequestHandler):
             row = db.execute("SELECT * FROM journal WHERE id = ?", (cur.lastrowid,)).fetchone()
             self.send_json(as_dict(row), HTTPStatus.CREATED)
 
+    def cost_preview(self, p: dict) -> None:
+        """Live numbers for the close popup (positionId/tradeId or raw quantity+averagePrice) and planner Net RR."""
+        with connect() as db:
+            cfg = cost_settings(db)
+            result: dict = {"costModelVersion": COST_MODEL_VERSION}
+            if p.get("entry") not in (None, "") and p.get("stop") not in (None, "") and p.get("target") not in (None, ""):
+                quantity = float(p.get("quantity") or 0)
+                if quantity > 0 and float(p["entry"]) > float(p["stop"]) > 0:
+                    result["rr"] = net_reward_risk(quantity, p["entry"], p["stop"], p["target"], cfg)
+            price = float(p.get("price") or 0)
+            earlier = []
+            if p.get("positionId"):
+                row = db.execute("SELECT * FROM positions WHERE id=?", (int(p["positionId"]),)).fetchone()
+                if not row:
+                    raise ValueError("포지션을 찾을 수 없습니다.")
+                quantity = float(p.get("quantity") or row["quantity"])
+                average = float(p.get("averagePrice") or row["average_price"])
+                sells = db.execute("SELECT * FROM position_actions WHERE position_id=? AND action_type='sell'", (row["id"],)).fetchall()
+                if p.get("averagePrice") not in (None, ""):
+                    # History edit recomputes earlier partial sells with the edited average price.
+                    earlier = [(dec(a["price"]) - dec(average)) * dec(a["quantity"]) for a in sells]
+                    earlier = [(gross, dec(a["fee"] or 0), dec(a["price"]) * dec(a["quantity"]) - gross) for gross, a in zip(earlier, sells)]
+                else:
+                    earlier = [sell_action_parts(a) for a in sells]
+            elif p.get("tradeId"):
+                row = db.execute("SELECT * FROM trades WHERE id=?", (int(p["tradeId"]),)).fetchone()
+                if not row:
+                    raise ValueError("거래를 찾을 수 없습니다.")
+                quantity, average = float(row["quantity"]), float(row["entry"])
+            else:
+                quantity, average = float(p.get("quantity") or 0), float(p.get("averagePrice") or 0)
+            if quantity > 0 and average > 0:
+                result["breakEvenPrice"] = break_even_price(quantity, average, cfg)
+            if quantity > 0 and average > 0 and price > 0:
+                costs = close_costs(quantity, price, cfg, p.get("commission"), p.get("transactionTax"))
+                q, avg = dec(quantity), dec(average)
+                gross = q * (dec(price) - avg) + sum((part[0] for part in earlier), Decimal(0))
+                buy_value = q * avg + sum((part[2] for part in earlier), Decimal(0))
+                earlier_cost = sum((part[1] for part in earlier), Decimal(0))
+                columns = result_columns(costs, buy_value, gross, earlier_cost)
+                result.update({
+                    "quantity": quantity, "averagePrice": average, "price": price,
+                    "buyValue": round(columns["buy_value"], 2),
+                    "sellValue": round(float(costs["sell_value"] + sum((part[2] + part[0] for part in earlier), Decimal(0))), 2),
+                    "grossProfit": columns["gross_profit"], "grossReturn": round(columns["gross_return"], 4),
+                    "commission": float(costs["commission"]), "transactionTax": float(costs["transaction_tax"]),
+                    "estimatedCommission": float(costs["estimated_commission"]),
+                    "estimatedTransactionTax": float(costs["estimated_transaction_tax"]),
+                    "commissionMode": costs["commission_mode"], "transactionTaxMode": costs["transaction_tax_mode"],
+                    "earlierCost": float(earlier_cost), "earlierSells": len(earlier),
+                    "totalCost": round(columns["total_cost"], 2),
+                    "netProfit": columns["net_profit"], "netReturn": round(columns["net_return"], 4),
+                })
+            self.send_json(result)
+
     def update_settings(self, p: dict) -> None:
         mapping = {
             "accountValue": "account_value",
@@ -1883,7 +2230,17 @@ class Handler(SimpleHTTPRequestHandler):
             "maxTradeRiskPct": "max_trade_risk_pct",
             "maxPortfolioHeatPct": "max_portfolio_heat_pct",
             "maxPositionPct": "max_position_pct",
+            "commissionRatePct": "commission_rate_pct",
+            "commissionRounding": "commission_rounding",
+            "transactionTaxRatePct": "transaction_tax_rate_pct",
+            "transactionTaxRounding": "transaction_tax_rounding",
         }
+        for key in ("commissionRatePct", "transactionTaxRatePct"):
+            if key in p and not (0 <= float(p[key]) < 5):
+                raise ValueError("수수료·세금 요율(%)은 0 이상 5 미만이어야 합니다.")
+        for key in ("commissionRounding", "transactionTaxRounding"):
+            if key in p and p[key] not in ROUNDINGS:
+                raise ValueError("반올림 방식은 FLOOR, CEILING, HALF_UP 중 하나여야 합니다.")
         with connect() as db:
             for source, target in mapping.items():
                 if source in p:

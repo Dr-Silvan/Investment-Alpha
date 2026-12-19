@@ -347,10 +347,12 @@ class DatabaseTests(unittest.TestCase):
                         "exitReview": {"ruleBased": False, "note": "수정"},
                     })
                     self.assertEqual(edited["ticker"], "NEW")
-                    self.assertEqual(edited["result_pct"], 20)
+                    # Net of the estimated sell costs (commission $0.84 + tax $0.03 on $1,200).
+                    self.assertEqual(edited["gross_return"], 20)
+                    self.assertAlmostEqual(edited["result_pct"], 19.913, places=4)
                     with server.connect() as db:
                         realized = db.execute("SELECT * FROM realized_events WHERE source_kind='position' AND source_id=?", (position_id,)).fetchone()
-                    self.assertEqual(realized["amount"], 200)
+                    self.assertEqual(realized["amount"], 199.13)
                     self.assertEqual(realized["recorded_at"], "2026-03-01")
                     self.assertIn("새 전략", edited["evidence_json"])
 
@@ -568,7 +570,8 @@ class DatabaseTests(unittest.TestCase):
                     self.assertEqual(closed["status"], "closed")
                     self.assertIn("목표가 도달", closed["exit_review_json"])
                     with server.connect() as db:
-                        self.assertEqual(server.build_equity_timeline(db)[-1]["value"], 51_000)
+                        # $1,000 gross minus sell costs on $11,000 (commission $7.70 + tax $0.23).
+                        self.assertEqual(server.build_equity_timeline(db)[-1]["value"], 50_992.07)
                 finally:
                     httpd.shutdown()
                     httpd.server_close()
