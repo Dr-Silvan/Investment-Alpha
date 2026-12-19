@@ -3,7 +3,25 @@
 // automatically: the person checks the values and presses the save button themselves.
 export function install({state,viewOverrides,switchView,toast,money}){
   const base=viewOverrides.planner;
-  viewOverrides.planner=()=>{base();addQuantity()};
+  viewOverrides.planner=()=>{base();addQuantity();addNetRR()};
+
+  // Net R:R = (reward − sell costs at target) / (risk + sell costs at stop). Display only; entry rules are unchanged.
+  function addNetRR(){
+    const form=document.querySelector('#tradeForm'),rr=document.querySelector('#pRR');if(!form||!rr||document.querySelector('#pNetRR'))return;
+    rr.closest('.result-row').insertAdjacentHTML('afterend','<div class="result-row"><span>Net R/R (수수료·세금 반영)</span><strong id="pNetRR">—</strong></div>');
+    let timer=null,seq=0;
+    const refresh=async()=>{
+      const e=+form.elements.entry.value,s=+form.elements.stop.value,t=+form.elements.target.value,out=document.querySelector('#pNetRR');if(!out)return;
+      const typed=Math.floor(+form.elements.quantity?.value||0),risk=(+form.elements.accountValue.value||0)*(+form.elements.riskPct.value||0)/100;
+      const q=typed>0?typed:(e>s?Math.floor(risk/(e-s)):0),mine=++seq;
+      if(!(q>0&&t>e&&e>s&&s>0)){out.textContent='—';return}
+      try{const r=await fetch('/api/costs/preview',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({quantity:q,entry:e,stop:s,target:t})}).then(x=>x.json());
+        if(mine!==seq||!r.rr||r.rr.netRR==null){if(mine===seq)out.textContent='—';return}
+        out.textContent=`1 : ${r.rr.netRR.toFixed(2)}`;out.title=`${q}주 기준 · 목표가 매도 비용 $${money(r.rr.costAtTarget)} · 손절가 매도 비용 $${money(r.rr.costAtStop)}`}
+      catch{out.textContent='—'}
+    };
+    form.addEventListener('input',()=>{clearTimeout(timer);timer=setTimeout(refresh,250)});refresh();
+  }
 
   function addQuantity(){
     const form=document.querySelector('#tradeForm');if(!form||form.elements.quantity)return;
